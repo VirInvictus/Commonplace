@@ -95,7 +95,13 @@ commonplace-cli search --dir ~/other-notes "alpha"
 ```
 
 Every verb takes `--json` and prints exactly one envelope
-(`{"verb":...,"ok":true,...}`); shapes are additive from v0.5.0.
+(`{"verb":...,"ok":true,...}`) on success. Errors go to stderr.
+The payload fields are defined in [the CLI contract](spec.md#6-machine-surfaces).
+
+`new` takes `--body` and `append` takes `--text`. Either can read
+content from `--stdin`. To pass a value that starts with `--`, use
+`--body=--json` or `--text=--json`. For a config value with a leading
+`--`, use `config --set KEY -- VALUE`.
 
 Config lives at `~/.config/commonplace/config.toml` (override the path
 with `COMMONPLACE_CONFIG`; override the folder per call with `--dir`):

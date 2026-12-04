@@ -52,6 +52,45 @@ impl VerbOutput {
             json: None,
         }
     }
+
+    fn json_success(verb: &str, payload: Vec<(&'static str, Json)>, stderr: Vec<String>) -> Self {
+        let json = envelope(verb, payload);
+        VerbOutput {
+            exit: Exit::Ok,
+            stdout: json.render(),
+            stderr,
+            json: Some(json),
+        }
+    }
+}
+
+/// The human output for these verbs is already the text payload.
+fn text_success(invocation: &Invocation, key: &'static str, text: String) -> VerbOutput {
+    if invocation.flags.json {
+        VerbOutput::json_success(
+            invocation.verb.name(),
+            vec![(key, Json::Str(text))],
+            Vec::new(),
+        )
+    } else {
+        VerbOutput::ok(text)
+    }
+}
+
+fn path_success(invocation: &Invocation, path: &Path, scheme_action: Option<&str>) -> VerbOutput {
+    let path = path.display().to_string();
+    if invocation.flags.json {
+        let mut payload = Vec::new();
+        if let Some(action) = scheme_action {
+            payload.push(("action", Json::Str(action.to_owned())));
+        }
+        payload.push(("path", Json::Str(path)));
+        VerbOutput::json_success(invocation.verb.name(), payload, Vec::new())
+    } else if invocation.verb == Verb::Append {
+        VerbOutput::ok(String::new())
+    } else {
+        VerbOutput::ok(path + "\n")
+    }
 }
 
 /// The process environment the verbs consult, injected for testability
@@ -259,19 +298,14 @@ fn search_labeled(env: &Env, invocation: &Invocation, label: &'static str) -> Ve
             .iter()
             .map(|&i| Json::Obj(note_record(&ctx.store, i)))
             .collect();
-        let json = envelope(
+        VerbOutput::json_success(
             label,
             vec![
                 ("count", Json::Int(matches.len() as i64)),
                 ("matches", Json::Arr(matches)),
             ],
-        );
-        VerbOutput {
-            exit: Exit::Ok,
-            stdout: json.render(),
             stderr,
-            json: Some(json),
-        }
+        )
     } else {
         let mut lines = Vec::new();
         for index in view {
@@ -296,7 +330,11 @@ fn open(env: &Env, invocation: &Invocation) -> VerbOutput {
     };
     let query = invocation.positionals.join(" ");
     match resolved(&ctx.store, &query) {
-        Some(index) => VerbOutput::ok(ctx.store.notes()[index].path.display().to_string() + "\n"),
+        Some(index) => path_success(
+            invocation,
+            &ctx.store.notes()[index].path,
+            (invocation.verb == Verb::Scheme).then_some("find"),
+        ),
         None => VerbOutput::trouble(vec![format!("no note matches `{query}`")]),
     }
 }
@@ -312,7 +350,11 @@ fn new(env: &Env, invocation: &Invocation) -> VerbOutput {
         Err(output) => return output,
     };
     match ctx.store.create_note(&title, &body) {
-        Ok(note) => VerbOutput::ok(note.path.display().to_string() + "\n"),
+        Ok(note) => path_success(
+            invocation,
+            &note.path,
+            (invocation.verb == Verb::Scheme).then_some("make"),
+        ),
         Err(e) => match e {
             commonplace_core::store::WriteError::EmptyTitle => VerbOutput {
                 exit: Exit::Usage,
@@ -349,7 +391,7 @@ fn append(env: &Env, invocation: &Invocation) -> VerbOutput {
         body.push('\n');
     }
     match ctx.store.save_note(&path, &body) {
-        Ok(_) => VerbOutput::ok(String::new()),
+        Ok(_) => path_success(invocation, &path, None),
         Err(e) => VerbOutput::trouble(vec![format!("append failed: {e}")]),
     }
 }
@@ -402,24 +444,19 @@ fn export(env: &Env, invocation: &Invocation) -> VerbOutput {
             let count = outcome.written.len();
             let skipped = outcome.skipped.len();
             if invocation.flags.json {
-                let json = envelope(
+                VerbOutput::json_success(
                     "export",
                     vec![
                         ("written", Json::Int(count as i64)),
                         ("skipped", Json::Int(skipped as i64)),
                         ("out_dir", Json::Str(out_dir.display().to_string())),
                     ],
-                );
-                VerbOutput {
-                    exit: Exit::Ok,
-                    stdout: json.render(),
-                    stderr: outcome
+                    outcome
                         .skipped
                         .iter()
                         .map(|s| format!("warning: {}: {}", s.title, s.reason))
                         .collect(),
-                    json: Some(json),
-                }
+                )
             } else {
                 let mut lines = vec![format!("wrote {count} notes to {}", out_dir.display())];
                 if skipped > 0 {
@@ -450,19 +487,14 @@ fn tags(env: &Env, invocation: &Invocation) -> VerbOutput {
                 ])
             })
             .collect();
-        let json = envelope(
+        VerbOutput::json_success(
             "tags",
             vec![
                 ("count", Json::Int(payload.len() as i64)),
                 ("tags", Json::Arr(payload)),
             ],
-        );
-        VerbOutput {
-            exit: Exit::Ok,
-            stdout: json.render(),
             stderr,
-            json: Some(json),
-        }
+        )
     } else {
         let mut lines: Vec<String> = tags
             .iter()
@@ -482,7 +514,7 @@ fn cat(env: &Env, invocation: &Invocation) -> VerbOutput {
     match resolved(&ctx.store, &query) {
         Some(index) => {
             let body = ctx.store.notes()[index].body.as_str().to_owned();
-            VerbOutput::ok(body)
+            text_success(invocation, "body", body)
         }
         None => VerbOutput::trouble(vec![format!("no note matches `{query}`")]),
     }
@@ -510,7 +542,11 @@ fn render(env: &Env, invocation: &Invocation) -> VerbOutput {
                 .map(|n| n.body.as_str().to_owned())
         },
     );
-    VerbOutput::ok(ComrakRenderer.render_markdown(&expanded))
+    text_success(
+        invocation,
+        "html",
+        ComrakRenderer.render_markdown(&expanded),
+    )
 }
 
 fn config(env: &Env, invocation: &Invocation) -> VerbOutput {
@@ -534,13 +570,30 @@ fn config(env: &Env, invocation: &Invocation) -> VerbOutput {
                 json: None,
             };
         }
-        return match get_value(&config, key) {
+        let value = get_value(&config, key);
+        if flags.json {
+            return VerbOutput::json_success(
+                "config",
+                vec![
+                    ("action", Json::Str("get".to_owned())),
+                    ("key", Json::Str(key.clone())),
+                    ("value", value.map_or(Json::Null, Json::Str)),
+                ],
+                Vec::new(),
+            );
+        }
+        return match value {
             Some(value) => VerbOutput::ok(value + "\n"),
             None => VerbOutput::ok(String::new()),
         };
     }
-    if let Some((key, value)) = &flags.set {
-        if let Err(reason) = validate_key(key, Some(value)) {
+    let change = match (&flags.set, &flags.unset) {
+        (Some((key, value)), _) => Some((key, Some(value), "set")),
+        (None, Some(key)) => Some((key, None, "unset")),
+        (None, None) => None,
+    };
+    if let Some((key, value, action)) = change {
+        if let Err(reason) = validate_key(key, value) {
             return VerbOutput {
                 exit: Exit::Usage,
                 stdout: String::new(),
@@ -548,31 +601,28 @@ fn config(env: &Env, invocation: &Invocation) -> VerbOutput {
                 json: None,
             };
         }
-        apply_key(&mut config, key, Some(value.clone()));
-        let path = env.config_path.clone();
-        return match config.save(&path) {
-            Ok(()) => VerbOutput::ok(format!("wrote {}\n", path.display())),
-            Err(e) => VerbOutput::trouble(vec![format!("{e}")]),
-        };
-    }
-    if let Some(key) = &flags.unset {
-        if let Err(reason) = validate_key(key, None) {
-            return VerbOutput {
-                exit: Exit::Usage,
-                stdout: String::new(),
-                stderr: vec![reason],
-                json: None,
-            };
-        }
-        apply_key(&mut config, key, None);
-        let path = env.config_path.clone();
-        return match config.save(&path) {
+        apply_key(&mut config, key, value.cloned());
+        let path = &env.config_path;
+        return match config.save(path) {
+            Ok(()) if flags.json => VerbOutput::json_success(
+                "config",
+                vec![
+                    ("action", Json::Str(action.to_owned())),
+                    ("key", Json::Str(key.clone())),
+                    ("path", Json::Str(path.display().to_string())),
+                ],
+                Vec::new(),
+            ),
             Ok(()) => VerbOutput::ok(format!("wrote {}\n", path.display())),
             Err(e) => VerbOutput::trouble(vec![format!("{e}")]),
         };
     }
     // Bare `config`: the effective config as the writer emits it.
-    VerbOutput::ok(commonplace_core::config::write_config(&config))
+    text_success(
+        invocation,
+        "config",
+        commonplace_core::config::write_config(&config),
+    )
 }
 
 /// `notes_dir` and the saved slots `saved.0`-`saved.9` are the whole
@@ -633,6 +683,14 @@ fn get_value(config: &Config, key: &str) -> Option<String> {
 fn completions(invocation: &Invocation) -> VerbOutput {
     let shell = invocation.positionals[0].as_str();
     match shell {
+        "bash" | "zsh" | "fish" if invocation.flags.json => VerbOutput::json_success(
+            "completions",
+            vec![
+                ("shell", Json::Str(shell.to_owned())),
+                ("script", Json::Str(crate::completions::script(shell))),
+            ],
+            Vec::new(),
+        ),
         "bash" | "zsh" | "fish" => VerbOutput::ok(crate::completions::script(shell)),
         other => VerbOutput {
             exit: Exit::Usage,

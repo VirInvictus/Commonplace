@@ -8,6 +8,7 @@ pub enum Json {
     Str(String),
     Int(i64),
     Bool(bool),
+    Null,
     Arr(Vec<Json>),
     /// Object fields in emission order (the shapes are pinned).
     Obj(Vec<(&'static str, Json)>),
@@ -24,6 +25,7 @@ impl Json {
         match self {
             Json::Str(s) => write_string(s, out),
             Json::Int(n) => out.push_str(&n.to_string()),
+            Json::Null => out.push_str("null"),
             Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Json::Arr(items) => {
                 out.push('[');

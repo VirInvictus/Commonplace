@@ -3,7 +3,9 @@
 //! exit-code table and the `--json` envelope shapes.
 
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use commonplace_cli::args;
@@ -54,6 +56,12 @@ impl Sandbox {
         };
         let output = run_in(&self.env.clone(), &invocation);
         (output.exit, output.stdout.clone(), output.stderr.clone())
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_commonplace-cli"));
+        command.env("COMMONPLACE_CONFIG", &self.config);
+        command
     }
 }
 
@@ -165,6 +173,148 @@ fn new_creates_and_cat_reads_back() {
 }
 
 #[test]
+fn missing_option_values_do_not_write_notes_or_config() {
+    let sandbox = seeded("missing-values");
+    let path = sandbox.notes.join("Alpha.md");
+    let original = fs::read(&path).unwrap();
+    let config = fs::read(&sandbox.config).unwrap();
+    for (argv, flag) in [
+        (&["append", "Alpha", "--text", "--json"][..], "--text"),
+        (&["new", "Missing", "--body", "--json"][..], "--body"),
+        (&["config", "--set", "--json"][..], "--set"),
+        (&["config", "--set", "saved.1", "--json"][..], "--set"),
+        (&["new", "Missing", "--body"][..], "--body"),
+    ] {
+        let output = sandbox.command().args(argv).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{argv:?}: {output:?}");
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains(flag) && stderr.contains("needs a value"),
+            "{stderr}"
+        );
+        assert_eq!(stderr.lines().count(), 1);
+    }
+    assert_eq!(fs::read(path).unwrap(), original);
+    assert_eq!(fs::read(&sandbox.config).unwrap(), config);
+    assert!(!sandbox.notes.join("Missing.md").exists());
+}
+
+#[test]
+fn reversed_content_flags_do_not_write_notes() {
+    let sandbox = seeded("reversed-content");
+    let path = sandbox.notes.join("Alpha.md");
+    let original = fs::read(&path).unwrap();
+    for (argv, accepted) in [
+        (&["new", "Missing", "--text", "body"][..], "--body"),
+        (&["append", "Alpha", "--body", "body"][..], "--text"),
+    ] {
+        let output = sandbox.command().args(argv).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{argv:?}: {output:?}");
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8(output.stderr).unwrap().contains(accepted));
+    }
+    assert_eq!(fs::read(path).unwrap(), original);
+    assert!(!sandbox.notes.join("Missing.md").exists());
+}
+
+#[test]
+fn option_shaped_text_and_title_only_notes_can_be_written() {
+    let sandbox = Sandbox::new("flag-shaped-text");
+    let made = sandbox
+        .command()
+        .args(["new", "Literal", "--body=--json"])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let mut append = sandbox
+        .command()
+        .args(["append", "Literal", "--stdin"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    append.stdin.take().unwrap().write_all(b"--body").unwrap();
+    assert!(append.wait().unwrap().success());
+    let title_only = sandbox
+        .command()
+        .args(["new", "Title only"])
+        .output()
+        .unwrap();
+    assert!(title_only.status.success(), "{title_only:?}");
+    assert_eq!(
+        fs::read_to_string(sandbox.notes.join("Literal.md")).unwrap(),
+        "Literal\n--json\n--body\n"
+    );
+    assert_eq!(
+        fs::read_to_string(sandbox.notes.join("Title only.md")).unwrap(),
+        "Title only\n"
+    );
+}
+
+#[test]
+fn successful_verbs_and_routes_emit_one_json_envelope() {
+    let sandbox = seeded("all-json");
+    let out = sandbox.scratch("export-json");
+    let out = out.to_str().unwrap();
+    for (args, payload) in [
+        (&["search", "alpha"][..], "\"matches\":["),
+        (&["list"][..], "\"matches\":["),
+        (&["open", "alpha"][..], "\"path\":"),
+        (&["new", "Literal", "--body", "a\"b\t☃"][..], "\"path\":"),
+        (
+            &["append", "Literal", "--text", "second line"][..],
+            "\"path\":",
+        ),
+        (&["export", "--out", out][..], "\"written\":4"),
+        (&["tags"][..], "\"tags\":["),
+        (
+            &["cat", "Literal"][..],
+            "\"body\":\"Literal\\na\\\"b\\t☃\\nsecond line\\n\"",
+        ),
+        (&["render", "alpha"][..], "\"html\":"),
+        (&["config"][..], "\"config\":"),
+        (
+            &["config", "--set", "saved.1", "alpha"][..],
+            "\"action\":\"set\"",
+        ),
+        (&["config", "--get", "saved.1"][..], "\"value\":\"alpha\""),
+        (
+            &["config", "--unset", "saved.1"][..],
+            "\"action\":\"unset\"",
+        ),
+        (&["config", "--get", "saved.1"][..], "\"value\":null"),
+        (&["completions", "zsh"][..], "\"script\":"),
+        (&["scheme", "find", "alpha"][..], "\"action\":\"find\""),
+        (
+            &["scheme", "make", "--title", "Made", "--txt", "content"][..],
+            "\"action\":\"make\"",
+        ),
+    ] {
+        let output = sandbox.command().args(args).arg("--json").output().unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(stdout.lines().count(), 1, "{args:?}: {stdout}");
+        assert!(
+            stdout.starts_with(&format!("{{\"verb\":\"{}\",\"ok\":true,", args[0])),
+            "{args:?}: {stdout}"
+        );
+        assert!(
+            stdout.ends_with('}') && stdout.contains(payload),
+            "{args:?}: {stdout}"
+        );
+    }
+    let output = sandbox
+        .command()
+        .args(["cat", "missing", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(String::from_utf8(output.stderr).unwrap().lines().count(), 1);
+    assert!(sandbox.notes.join("Made.md").exists());
+}
+
+#[test]
 fn search_json_envelope_is_pinned() {
     let sandbox = seeded("search-json");
     let (exit, stdout, _) = sandbox.run(&["search", "alpha", "--json"]);
@@ -225,6 +375,11 @@ fn config_verb_round_trip_and_defaults() {
     let (exit, stdout, _) = sandbox.run(&["config", "--get", "saved.1"]);
     assert_eq!(exit, Exit::Ok);
     assert_eq!(stdout.trim_end(), "#project");
+    let (exit, _, _) = sandbox.run(&["config", "--set", "saved.1", "--", "--json", "--json"]);
+    assert_eq!(exit, Exit::Ok);
+    let (exit, stdout, _) = sandbox.run(&["config", "--get", "saved.1"]);
+    assert_eq!(exit, Exit::Ok);
+    assert_eq!(stdout, "--json\n");
     let written = fs::read_to_string(&sandbox.config).unwrap();
     assert!(written.contains("notes_dir"), "{written}");
     assert!(written.contains("[saved_searches]"), "{written}");

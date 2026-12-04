@@ -144,14 +144,25 @@ pub fn parse(argv: &[String]) -> Result<Invocation, ParseError> {
     let mut rest = &argv[1..];
     while let Some(arg) = rest.first() {
         rest = &rest[1..];
-        if let Some(flag) = arg.strip_prefix("--") {
+        if let Some(option) = arg.strip_prefix("--") {
+            let (flag, joined) = match option.split_once('=') {
+                Some((flag, value)) => (flag, Some(value)),
+                None => (option, None),
+            };
+            if joined.is_some() && matches!(flag, "json" | "reverse" | "stdin" | "set") {
+                return Err(ParseError::UnknownFlag(arg.clone()));
+            }
+            let mut value = || match joined {
+                Some(value) => Ok(value.to_owned()),
+                None => next_value(flag, &mut rest),
+            };
             match flag {
                 "json" => flags.json = true,
                 "reverse" => flags.reverse = true,
                 "stdin" => flags.stdin = true,
-                "dir" => flags.dir = Some(next_value(flag, &mut rest)?),
+                "dir" => flags.dir = Some(value()?),
                 "sort" => {
-                    let value = next_value(flag, &mut rest)?;
+                    let value = value()?;
                     flags.sort = Some(match value.as_str() {
                         "title" => SortArg::Title,
                         "modified" => SortArg::Modified,
@@ -164,12 +175,12 @@ pub fn parse(argv: &[String]) -> Result<Invocation, ParseError> {
                         }
                     });
                 }
-                "out" => flags.out = Some(next_value(flag, &mut rest)?),
-                "format" => flags.format = Some(next_value(flag, &mut rest)?),
-                "body" => flags.body = Some(next_value(flag, &mut rest)?),
-                "text" => flags.text = Some(next_value(flag, &mut rest)?),
+                "out" => flags.out = Some(value()?),
+                "format" => flags.format = Some(value()?),
+                "body" => flags.body = Some(value()?),
+                "text" => flags.text = Some(value()?),
                 "saved" => {
-                    let value = next_value(flag, &mut rest)?;
+                    let value = value()?;
                     let slot: u8 = value.parse().map_err(|_| ParseError::BadFlagValue {
                         flag: "--saved".to_owned(),
                         reason: "must be 0-9".to_owned(),
@@ -182,19 +193,27 @@ pub fn parse(argv: &[String]) -> Result<Invocation, ParseError> {
                     }
                     flags.saved = Some(slot);
                 }
-                "get" => flags.get = Some(next_value(flag, &mut rest)?),
+                "get" => flags.get = Some(value()?),
                 "set" => {
                     let key = next_value(flag, &mut rest)?;
-                    let value = next_value(flag, &mut rest)?;
+                    let value = if matches!(rest.first().map(String::as_str), Some("--")) {
+                        let Some((literal, remaining)) = rest[1..].split_first() else {
+                            return Err(ParseError::MissingFlagValue("--set".to_owned()));
+                        };
+                        rest = remaining;
+                        literal.clone()
+                    } else {
+                        next_value(flag, &mut rest)?
+                    };
                     flags.set = Some((key, value));
                 }
-                "unset" => flags.unset = Some(next_value(flag, &mut rest)?),
-                "title" => flags.title = Some(next_value(flag, &mut rest)?),
-                "txt" => flags.txt = Some(next_value(flag, &mut rest)?),
-                "tags" => flags.tags = Some(next_value(flag, &mut rest)?),
-                "html" => flags.html = Some(next_value(flag, &mut rest)?),
-                "url" => flags.url = Some(next_value(flag, &mut rest)?),
-                other => return Err(ParseError::UnknownFlag(format!("--{other}"))),
+                "unset" => flags.unset = Some(value()?),
+                "title" => flags.title = Some(value()?),
+                "txt" => flags.txt = Some(value()?),
+                "tags" => flags.tags = Some(value()?),
+                "html" => flags.html = Some(value()?),
+                "url" => flags.url = Some(value()?),
+                _ => return Err(ParseError::UnknownFlag(arg.clone())),
             }
         } else {
             positionals.push(arg.clone());
@@ -211,10 +230,13 @@ pub fn parse(argv: &[String]) -> Result<Invocation, ParseError> {
 }
 
 fn next_value(flag: &str, rest: &mut &[String]) -> Result<String, ParseError> {
-    let Some(value) = rest.first() else {
-        return Err(ParseError::MissingFlagValue(flag.to_owned()));
+    let Some((value, remaining)) = rest
+        .split_first()
+        .filter(|(value, _)| !value.starts_with("--"))
+    else {
+        return Err(ParseError::MissingFlagValue(format!("--{flag}")));
     };
-    *rest = &rest[1..];
+    *rest = remaining;
     Ok(value.clone())
 }
 
@@ -254,6 +276,19 @@ fn check_flag_ownership(verb: Verb, flags: &Flags) -> Result<(), ParseError> {
             verb: verb.name(),
         })
     };
+    let wrong_content_flag = match verb {
+        Verb::New if flags.text.is_some() => Some(("--text", "use --body or --stdin with new")),
+        Verb::Append if flags.body.is_some() => {
+            Some(("--body", "use --text or --stdin with append"))
+        }
+        _ => None,
+    };
+    if let Some((flag, reason)) = wrong_content_flag {
+        return Err(ParseError::BadFlagValue {
+            flag: flag.to_owned(),
+            reason: reason.to_owned(),
+        });
+    }
     match verb {
         Verb::Search => {
             if flags.out.is_some() {

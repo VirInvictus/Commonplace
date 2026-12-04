@@ -172,7 +172,9 @@ number from `roadmap.md`.
 | 70 | Text export is round-trip byte-stable; HTML export is well-formed | CP | 7 | the fixed point: exporting a re-imported export reproduces byte-identical files (`load_folder` over the export dir, export again, compare), and the first export writes the in-memory body verbatim (the load path strips a leading BOM, row 54, so the exported bytes are the stored body's). HTML well-formedness is asserted by a dependency-free tag-balance check over the emitted documents in both the core (stub renderer) and frontend (comrak) test suites |
 | 71 | The app shell: two-pane vertical layout, GtkListView list, sort picker, empty state | NV, ALT, CP | 10 | the NV layout (search field above the results list, editor right, map §1.2) on the house list shape (row 17's Phase 10 DECISION, house §Q3): `GtkListView` + `SingleSelection` (autoselect off, can-unselect on) over a `gio::ListStore` of `glib::wrapper!` domain GObjects, rows via `SignalListItemFactory` with the bind-time recycling discipline (stale classes wiped, notify handlers disconnected in unbind); the preview body is hard-capped at 400 chars before Pango (Viaduct's load-bearing row rule); the sort picker carries Title/Date Modified/Date Created with the labels column deliberately absent until Phase 17 (Phase 5 note), and an empty state pages the list when the folder (not a query) has no notes [CP shape] |
 | 72 | File watching: notify 8.x + debouncer-full in the app crate; the reconcile pass stays the truth | ALT, CP | 10 | DECISION (crates §2, confirmed 2026-11-20): `notify` 8.2.2 + `notify-debouncer-full` 0.7, app-crate-only (the engine keeps zero dependencies); atomic saves arrive as Create+Rename pairs which the debouncer merges, and v8's single pending From can mispair interleaved rename batches, so every debounce tick re-runs the Phase 4 reconcile (row 63: path + re-stat keying) and the events only decide WHEN to reconcile, never WHAT changed; upstream's FSEvents stream maps here (map §1.1, translation layer 4) |
-| 73 | The search-field state machine: contract §1J ported as a headless, action-driven model | NV, ALT | 11 | the DualField/AppController behaviors 1:1 (map §3, contract §1J): per-keystroke refilter with the completion remainder inserted and selected (AC:1725-1741: typing a title prefix selects the match and the field shows the full title with the typed part + selected remainder), Return edits the selected note or creates one titled with the field text (AC:2121-2171), typing in an empty body creates (AC:2054-2057), Escape clears field + selection, refilters, refocuses the field (AC:1428-1453), Up/Down forward to the list with the field's text kept selected (AC:1465-1481), Cmd-Up/Down first/last row (AC:1501-1508), Tab eaten when empty, re-completes on unmatched-with-candidate, else focuses the body (AC:1483-1500), Ctrl-U deletes to line start (AC:1538-1548), the deselect (Esc, Cmd-D XIB 507) restores the typed search, the field keeps typed text when the selection changes (delta §1 3.0.39), the snapback stack pushes on find routes (AI:177-179), and launch restores the last search and last note from config keys `last_query`/`last_note` [CP; scroll restore is Phase 12's] (AC:2174-2190). The model is GTK-free and returns actions the shell applies (the Quire evaluator pattern), so the whole table tests headless; the empty query deselects and clears (invariant 2); typing while the list is focused forwards to the field (NTV:976-984, crosswalk §2 capture-controller forwarding) |## 6. Machine surfaces
+| 73 | The search-field state machine: contract §1J ported as a headless, action-driven model | NV, ALT | 11 | the DualField/AppController behaviors 1:1 (map §3, contract §1J): per-keystroke refilter with the completion remainder inserted and selected (AC:1725-1741: typing a title prefix selects the match and the field shows the full title with the typed part + selected remainder), Return edits the selected note or creates one titled with the field text (AC:2121-2171), typing in an empty body creates (AC:2054-2057), Escape clears field + selection, refilters, refocuses the field (AC:1428-1453), Up/Down forward to the list with the field's text kept selected (AC:1465-1481), Cmd-Up/Down first/last row (AC:1501-1508), Tab eaten when empty, re-completes on unmatched-with-candidate, else focuses the body (AC:1483-1500), Ctrl-U deletes to line start (AC:1538-1548), the deselect (Esc, Cmd-D XIB 507) restores the typed search, the field keeps typed text when the selection changes (delta §1 3.0.39), the snapback stack pushes on find routes (AI:177-179), and launch restores the last search and last note from config keys `last_query`/`last_note` [CP; scroll restore is Phase 12's] (AC:2174-2190). The model is GTK-free and returns actions the shell applies (the Quire evaluator pattern), so the whole table tests headless; the empty query deselects and clears (invariant 2); typing while the list is focused forwards to the field (NTV:976-984, crosswalk §2 capture-controller forwarding) |
+
+## 6. Machine surfaces
 
 The CLI is the scriptable half. The verb surface (additive from 1.0,
 spec §7): `search`, `list`, `open`, `new`, `append`, `export`, `tags`,
@@ -181,6 +183,13 @@ phase: `completions` (shell completion scripts) and `scheme` (the
 find/make/markdownify route entry points sharing Phase 18's routes).
 Arg parsing is hand-rolled stdlib; a parser crate would be a deliberate
 decision, not an accident.
+
+Value-taking options require a value before the next long option. Use
+`--option=value` for a single value that begins with `--`, or
+`--set KEY -- VALUE` for an option-shaped config value. The note
+content options are `new --body` and `append --text`; both verbs also
+take `--stdin` as a content source. Using the other verb's content
+option is a usage error.
 
 - **Exit codes** (house exit-taxonomy style, pinned at Phase 8):
   **0** success, including an empty result when empty is a valid
@@ -199,6 +208,12 @@ decision, not an accident.
   tests. Trouble and usage paths stay one clean line on stderr; JSON
   rides success only. The envelope writer is hand-rolled (no serde;
   crosswalk §11).
+  `open`, `new`, and `append` return `path`; `cat` returns `body`;
+  `render` returns `html`. `completions` returns `shell` and `script`.
+  `scheme find` and `scheme make` return `action` and `path`. Bare
+  `config` returns the serialized `config`; keyed operations include
+  `action` and `key`. A get returns `value` (null for an unset slot)
+  and a set or unset returns the config file `path`.
 - **Config**: `~/.config/commonplace/config.toml` (XDG; the
   `COMMONPLACE_CONFIG` env var overrides the path), parsed and written
   by a hand-rolled TOML subset in core (quoted-string key/values, one

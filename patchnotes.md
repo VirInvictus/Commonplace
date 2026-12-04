@@ -2,6 +2,18 @@
 
 Newest first.
 
+## v0.6.2 (2026-12-03)
+
+- Reject missing option values before a following long flag. Pass
+  literal flag-shaped text with `--body=VALUE`, `--text=VALUE`, or
+  `--stdin`. Config accepts `--set KEY -- VALUE` for a literal
+  option-shaped value. (#1)
+- Return a success envelope from every CLI verb with `--json`,
+  including write confirmations from `new` and `append`. The existing
+  report payloads and default output formats stay compatible. (#2)
+- Reject `new --text` and `append --body` with a usage diagnostic
+  before either command can write a note. (#3)
+
 ## v0.6.1 (2026-11-20)
 
 **vir-gtk 1.5.0 adoption: the app-tier quiet-toggle shim is gone; the
