@@ -314,6 +314,97 @@ fn successful_verbs_and_routes_emit_one_json_envelope() {
     assert!(sandbox.notes.join("Made.md").exists());
 }
 
+/// Feed both children more bytes than a pipe can buffer, then release
+/// both end-of-input barriers. The old append path loaded its snapshot
+/// before it read from the pipe, so both children saw the same body.
+#[cfg(target_os = "linux")]
+fn overlap_note_writes(sandbox: &Sandbox, verb: &str) -> Vec<std::process::Output> {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let (ready, inputs) = mpsc::channel();
+    let mut children = Vec::new();
+    for marker in ["first writer", "second writer"] {
+        let mut child = sandbox
+            .command()
+            .args([verb, "Shared", "--stdin", "--json"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        children.push(child);
+        let ready = ready.clone();
+        std::thread::spawn(move || {
+            let payload = format!("{marker}\n{}\n", "x".repeat(2 * 1024 * 1024));
+            let result = stdin.write_all(payload.as_bytes());
+            let _ = ready.send((stdin, result));
+        });
+    }
+    drop(ready);
+
+    let mut open_inputs = Vec::new();
+    for _ in 0..children.len() {
+        match inputs.recv_timeout(Duration::from_secs(10)) {
+            Ok((stdin, Ok(()))) => open_inputs.push(stdin),
+            failure => {
+                for mut child in children {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                panic!("{verb} did not read overlapping stdin inputs: {failure:?}");
+            }
+        }
+    }
+    drop(open_inputs);
+    children
+        .into_iter()
+        .map(|child| child.wait_with_output().unwrap())
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn concurrent_cli_appends_preserve_both_successful_writes() {
+    let sandbox = Sandbox::new("concurrent-appends");
+    sandbox.write_note("Shared.md", "Shared\noriginal\n");
+    for output in overlap_note_writes(&sandbox, "append") {
+        assert!(output.status.success(), "{output:?}");
+    }
+    let body = fs::read_to_string(sandbox.notes.join("Shared.md")).unwrap();
+    assert!(body.starts_with("Shared\noriginal\n"));
+    for marker in ["first writer", "second writer"] {
+        assert_eq!(
+            body.lines().filter(|line| *line == marker).count(),
+            1,
+            "{marker}"
+        );
+    }
+    assert_eq!(fs::read_dir(&sandbox.notes).unwrap().count(), 1);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn concurrent_cli_creates_preserve_both_notes_at_distinct_paths() {
+    let sandbox = Sandbox::new("concurrent-creates");
+    let outputs = overlap_note_writes(&sandbox, "new");
+    for output in &outputs {
+        assert!(output.status.success(), "{output:?}");
+    }
+    assert_ne!(outputs[0].stdout, outputs[1].stdout);
+    let mut markers: Vec<_> = ["Shared.md", "Shared.1.md"]
+        .map(|name| {
+            let note = fs::read_to_string(sandbox.notes.join(name)).unwrap();
+            assert!(note.starts_with("Shared\n"));
+            note.lines().nth(1).unwrap().to_owned()
+        })
+        .into();
+    markers.sort();
+    assert_eq!(markers, ["first writer", "second writer"]);
+    assert_eq!(fs::read_dir(&sandbox.notes).unwrap().count(), 2);
+}
+
 #[test]
 fn search_json_envelope_is_pinned() {
     let sandbox = seeded("search-json");

@@ -38,7 +38,8 @@ ode to the bloggers and their commonplace books.
    the list incrementally; a no-match query is a new note title, not
    an error.
 3. **Atomic writes.** The engine never leaves a half-written note on
-   disk. Writes are atomic-rename based.
+   disk. Saves replace atomically. Creation publishes a complete file
+   at an unused path and retries with the next suffix if occupied.
 4. **External changes are first-class.** Files changed outside the app
    are picked up (file watching plus scan), never clobbered, and never
    locked. The folder must stay syncthing-safe: no lock files, no
@@ -104,7 +105,7 @@ number from `roadmap.md`.
 | 2 | Plain-text extensions `md txt text utf8 taskpaper`, `md` default | ALT | 1, 4 | map §4 (`NotationPrefs.m:252-271`) |
 | 3 | First-line title, 60-char cap, break-at-space, "Untitled Note" | NV | 1 | map §4 (`NSString_NV.m:265-328`) |
 | 4 | Filename rules: `:`→`-`, leading `.`→`_`, 255 cap, `title.N.ext` collisions | ALT | 4 | map §4 (`NotationFileManager.m:412-456`; the reserve is `3 + ext + 2`, collisions case-insensitive against every other note's basename-minus-extension, the note's own allowed extension kept on rename). Two Linux divergences recorded here: the cap counts filename **bytes** (upstream counted UTF-16 units for HFS), and save temp files are dot-prefixed so a crash mid-write can never be re-admitted by the scan (upstream relied on extension-less random names). The Linux path separator joins the sanitization set: `/` folds to `-` beside upstream's `:` (the HFS separator whose replacement was the original rule) |
-| 5 | Atomic writes (temp+swap) | ALT | 4 | recorded divergence: upstream swapped inodes with `FSExchangeObjects` (`NotationFileManager.m:544-611`); the dependency-free engine uses std's `rename(2)`, which is itself an atomic replace, so the observable contract holds (a reader never sees a half-written note, a crash leaves only an invisible dot-prefixed temp) while the destination inode changes on save; the Finder-info identity `EXCHANGE` preserved has no Linux analog. Write fsync (`sync_all`) happens before the rename |
+| 5 | Atomic writes (temp + publish) | ALT | 4 | Upstream swapped inodes with `FSExchangeObjects` (`NotationFileManager.m:544-611`). Commonplace writes and fsyncs a hidden temporary file in the same folder. Saves replace via rename. Creates publish without replacing via `renameat2(RENAME_NOREPLACE)` on GNU/Linux, or a hard link when no-replace rename is unavailable. A reader sees only complete notes. |
 | 6 | External-change reconciliation | ALT | 4, 10, 20 | map §4; inotify at 10 |
 | 7 | Delete to trash | NV | 4 | map §4; freedesktop Trash [CP shape]: the engine's delete takes an injected removal sink and never links a trash dependency; the `trash` crate 5.4 wires the sink in the app crate (Phase 10+), confirmed per crates §3 |
 | 8 | Query: implicit AND, no operators | NV | 2 | map §2 tokenization |
@@ -227,6 +228,12 @@ option is a usage error.
   not an error: defaults apply. Unknown keys are a `config` verb
   error, never silently dropped on write: the writer emits exactly
   what was read.
+
+On Linux, CLI appends lock the notes directory handle before scanning
+the folder and hold the lock through the atomic save. Overlapping
+CLI appends therefore resolve and update in sequence. The lock is
+advisory and local to cooperating processes. It creates no lockfile
+or sidecar. If the filesystem cannot grant the lock, append exits 1.
 
 ## 7. Versioning
 

@@ -229,8 +229,9 @@ crate beats hand-rolling; the engine exposes a delete-with-callback
 boundary so core stays dependency-free. Atomic writes [ALT]: temp +
 rename; upstream's `FSExchangeObjects` maps to std's `rename(2)`
 atomic replace (spec row 5's recorded divergence: the dependency-free
-core has no `renameat2`, and the observable contract - never a
-half-written note - holds).
+core originally used rename for both. As of v0.6.3, creation uses
+atomic no-replace publication and retries occupied names. Readers
+still see only complete notes).
 External-change detection [ALT]: mtime+size reconciliation pass
 (inotify joins at Phase 10; the reconciliation algorithm lands here,
 `synchronizeNotesFromDirectory` semantics; crates §2: atomic saves
@@ -995,6 +996,7 @@ cut, verbatim tag messages).
 | Keyboard translation: mac ⌘→Ctrl, ⌥→Alt, ⌃⌘X→Ctrl+Alt+X; collision pass (preview → Ctrl+Alt+P; paragraph-move convergence; line-shift unbound) | 14 | recommendation (roadmap translation layers), confirm at phase |
 | Text-index units: `char`s in-engine (caps and slices in chars, not bytes or UTF-16 units); bytes only at disk/comrak boundaries | 1 | decided (Phase 1 confirms: the title cap and its space window count chars, `note::NoteTitle`) |
 | Event bus: the 13-name nvALT notification inventory becomes the typed Event enum (2 dead names dropped) | 11 | decided (crosswalk §4) |
+| Concurrent local writes: advisory directory locking for CLI append, atomic no-replace publication for create | 4, 8 | decided in v0.6.3 (#4). The folder stays free of lockfiles and external-writer convergence stays in Phase 20. |
 | Write coalescing: two independent handles; user edits cancel the write coalescer but never the fsync cadence | 4 | decided (crosswalk §10, upstream comment cited) |
 | Undo contracts: undo dirties the file; group nesting during undo; per-note stacks with stored closures | 12 | decided (crosswalk §9, upstream behavior) |
 | Modifier-hold popovers: DROP (GTK has no flagsChanged observer; undiscoverable; duplicates visible controls) | 12 | recommendation (crosswalk §12), confirm at phase |

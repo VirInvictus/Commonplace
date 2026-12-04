@@ -1,6 +1,6 @@
 //! The store's write side: filename derivation with upstream's exact
 //! rules (spec row 4, `NotationFileManager.m:412-456`), atomic
-//! create/save (row 5: temp file, fsync, `rename(2)` replace), rename
+//! create/save (row 5: fsynced temp file, then publish), rename
 //! with revert-on-failure, the delete boundary (row 7), reconciliation
 //! (row 63), and the two-handle write coalescer (row 62).
 
@@ -284,20 +284,30 @@ impl Store {
         if title.trim().is_empty() {
             return Err(WriteError::EmptyTitle);
         }
-        let stems = self.taken_stems(None);
-        let folder = self.folder.clone();
-        let taken = |candidate: &str| {
-            let folded_candidate = candidate.to_lowercase();
-            stems.contains(&folded_candidate)
-                || folder
-                    .join(format!("{candidate}.{DEFAULT_EXTENSION}"))
-                    .exists()
-        };
-        let filename = derive_filename(title, DEFAULT_EXTENSION, taken);
-        let path = folder.join(&filename);
-
+        let mut stems = self.taken_stems(None);
         let content = format!("{title}\n{body}");
-        atomic_write(&path, content.as_bytes())?;
+        let staged =
+            StagedNote::new(&self.folder, content.as_bytes()).map_err(|source| WriteError::Io {
+                path: self.folder.clone(),
+                source,
+            })?;
+        let path = loop {
+            let filename = derive_filename(title, DEFAULT_EXTENSION, |candidate| {
+                stems.contains(&candidate.to_lowercase())
+            });
+            let path = self.folder.join(&filename);
+            match publish_new_note(&staged.path, &path) {
+                Ok(()) => break path,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    // Remember collisions even if the other entry vanishes
+                    // before the next attempt.
+                    let stem = path.file_stem().expect("derived filename has a stem");
+                    stems.push(stem.to_string_lossy().to_lowercase());
+                }
+                Err(source) => return Err(WriteError::Io { path, source }),
+            }
+        };
+        drop(staged);
 
         let note = build_note(
             path.clone(),
@@ -437,32 +447,93 @@ fn is_open_fence(line: &str) -> bool {
     trimmed.len() >= 3 && trimmed.chars().all(|c| c == '-')
 }
 
-/// Atomic write per row 5: dot-prefixed temp in the same directory,
-/// write + `sync_all` (fsync) before the rename, then `rename(2)`,
-/// whose replace is atomic on Linux. A crash before the rename leaves
-/// only the invisible temp.
+/// Atomic replacement per row 5. A crash before the rename leaves
+/// only a hidden temporary file.
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), WriteError> {
     let dir = path.parent().unwrap_or(Path::new("."));
-    let unique = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let temp = dir.join(format!("{TEMP_PREFIX}{}-{unique}.tmp", std::process::id()));
-    let write = |temp: &Path| -> io::Result<()> {
-        let mut file = fs::File::create(temp)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        Ok(())
-    };
-    write(&temp)
-        .and_then(|()| fs::rename(&temp, path))
-        .map_err(|source| {
-            let _ = fs::remove_file(&temp);
-            WriteError::Io {
-                path: path.to_owned(),
-                source,
-            }
+    StagedNote::new(dir, bytes)
+        .and_then(|staged| fs::rename(&staged.path, path))
+        .map_err(|source| WriteError::Io {
+            path: path.to_owned(),
+            source,
         })
+}
+
+struct StagedNote {
+    path: PathBuf,
+}
+
+impl StagedNote {
+    fn new(dir: &Path, bytes: &[u8]) -> io::Result<Self> {
+        let unique = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = dir.join(format!("{TEMP_PREFIX}{}-{unique}.tmp", std::process::id()));
+        let mut file = fs::File::create_new(&path)?;
+        let staged = Self { path };
+        let written = file.write_all(bytes).and_then(|()| file.sync_all());
+        drop(file);
+        written?;
+        Ok(staged)
+    }
+}
+
+impl Drop for StagedNote {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Linux's no-replace rename also works on filesystems like FAT,
+/// where hard-link publication alone would reject note creation.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn publish_new_note(temp: &Path, path: &Path) -> io::Result<()> {
+    use std::ffi::{CString, c_char, c_int, c_uint};
+    use std::os::unix::ffi::OsStrExt;
+
+    const AT_FDCWD: c_int = -100;
+    const RENAME_NOREPLACE: c_uint = 1;
+
+    unsafe extern "C" {
+        fn renameat2(
+            olddirfd: c_int,
+            oldpath: *const c_char,
+            newdirfd: c_int,
+            newpath: *const c_char,
+            flags: c_uint,
+        ) -> c_int;
+    }
+
+    let old = CString::new(temp.as_os_str().as_bytes())?;
+    let new = CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: Both pointers are valid, NUL-terminated pathnames for
+    // the duration of the call. AT_FDCWD permits relative paths.
+    let result = unsafe {
+        renameat2(
+            AT_FDCWD,
+            old.as_ptr(),
+            AT_FDCWD,
+            new.as_ptr(),
+            RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    if matches!(
+        error.kind(),
+        io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
+    ) {
+        return fs::hard_link(temp, path);
+    }
+    Err(error)
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn publish_new_note(temp: &Path, path: &Path) -> io::Result<()> {
+    fs::hard_link(temp, path)
 }
 
 /// Build an in-memory `Note` from a file on disk: the shared tail of
@@ -767,6 +838,25 @@ mod tests {
             "Agenda.2.md"
         );
         cleanup(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn create_preserves_an_occupied_path_absent_from_the_store() {
+        let dir = scratch("occupied");
+        let mut store = crate::store::load_folder(&dir).unwrap().store;
+        let occupied = dir.join("Agenda.md");
+        let symlink_target = dir.join("missing");
+        std::os::unix::fs::symlink(&symlink_target, &occupied).unwrap();
+        let note = store.create_note("Agenda", "new agenda").unwrap();
+        let target = fs::read_link(occupied);
+        let body = fs::read_to_string(&note.path).unwrap();
+        let paths = fs::read_dir(&dir).unwrap().count();
+        cleanup(&dir);
+        assert_eq!(note.path, dir.join("Agenda.1.md"));
+        assert_eq!(target.unwrap(), symlink_target);
+        assert_eq!(body, "Agenda\nnew agenda");
+        assert_eq!(paths, 2);
     }
 
     #[test]

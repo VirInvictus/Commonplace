@@ -103,6 +103,11 @@ content from `--stdin`. To pass a value that starts with `--`, use
 `--body=--json` or `--text=--json`. For a config value with a leading
 `--`, use `config --set KEY -- VALUE`.
 
+On Linux, overlapping CLI appends take turns within each notes
+folder. Concurrent creates that choose the same filename use
+distinct paths. Directory locking coordinates CLI processes on
+the same machine. External editors manage their own writes.
+
 Config lives at `~/.config/commonplace/config.toml` (override the path
 with `COMMONPLACE_CONFIG`; override the folder per call with `--dir`):
 

@@ -145,9 +145,9 @@ struct Context {
     warnings: Vec<String>,
 }
 
-/// Open the store against the effective notes folder (the `--dir`
-/// override wins over the config; both expand `~`).
-fn context(env: &Env, invocation: &Invocation) -> Result<Context, VerbOutput> {
+/// Resolve the effective notes folder (the `--dir` override wins
+/// over the config; both expand `~`).
+fn notes_folder(env: &Env, invocation: &Invocation) -> Result<(Config, PathBuf), VerbOutput> {
     let config =
         Config::load(&env.config_path).map_err(|e| VerbOutput::trouble(vec![format!("{e}")]))?;
     let folder = match &invocation.flags.dir {
@@ -160,6 +160,11 @@ fn context(env: &Env, invocation: &Invocation) -> Result<Context, VerbOutput> {
             folder.display()
         )]));
     }
+    Ok((config, folder))
+}
+
+fn context(env: &Env, invocation: &Invocation) -> Result<Context, VerbOutput> {
+    let (config, folder) = notes_folder(env, invocation)?;
     let outcome = load_folder(&folder).map_err(|e| VerbOutput::trouble(vec![format!("{e}")]))?;
     let warnings = outcome
         .warnings
@@ -368,8 +373,8 @@ fn new(env: &Env, invocation: &Invocation) -> VerbOutput {
 }
 
 fn append(env: &Env, invocation: &Invocation) -> VerbOutput {
-    let mut ctx = match context(env, invocation) {
-        Ok(ctx) => ctx,
+    let (_, folder) = match notes_folder(env, invocation) {
+        Ok(target) => target,
         Err(output) => return output,
     };
     let query = invocation.positionals.join(" ");
@@ -377,11 +382,31 @@ fn append(env: &Env, invocation: &Invocation) -> VerbOutput {
         Ok(text) => text,
         Err(output) => return output,
     };
-    let Some(index) = resolved(&ctx.store, &query) else {
+    // Take input before locking so slow stdin cannot stall other writers.
+    // Hold the directory handle from before the scan through the save.
+    // Locking a note inode would lose coordination when save replaces it.
+    #[cfg(unix)]
+    let _directory = match std::fs::File::open(&folder).and_then(|directory| {
+        directory.lock()?;
+        Ok(directory)
+    }) {
+        Ok(directory) => directory,
+        Err(e) => {
+            return VerbOutput::trouble(vec![format!(
+                "append: cannot lock {}: {e}",
+                folder.display()
+            )]);
+        }
+    };
+    let mut store = match load_folder(&folder) {
+        Ok(outcome) => outcome.store,
+        Err(e) => return VerbOutput::trouble(vec![format!("{e}")]),
+    };
+    let Some(index) = resolved(&store, &query) else {
         return VerbOutput::trouble(vec![format!("no note matches `{query}`")]);
     };
-    let path = ctx.store.notes()[index].path.clone();
-    let existing = ctx.store.notes()[index].body.as_str().to_owned();
+    let path = store.notes()[index].path.clone();
+    let existing = store.notes()[index].body.as_str().to_owned();
     let mut body = existing;
     if !body.is_empty() && !body.ends_with('\n') {
         body.push('\n');
@@ -390,7 +415,7 @@ fn append(env: &Env, invocation: &Invocation) -> VerbOutput {
     if !body.ends_with('\n') {
         body.push('\n');
     }
-    match ctx.store.save_note(&path, &body) {
+    match store.save_note(&path, &body) {
         Ok(_) => path_success(invocation, &path, None),
         Err(e) => VerbOutput::trouble(vec![format!("append failed: {e}")]),
     }

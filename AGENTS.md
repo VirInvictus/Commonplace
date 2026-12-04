@@ -77,10 +77,9 @@ Every roadmap phase runs the same loop, in this order:
 ## Commands
 
 - Build: `cargo build`
-- Test: `cargo test` (all suites live in the core crate: store
-  fixture folders, write-path and tag/link goldens, query goldens
-  over the three upstream vocabularies, the search oracle property
-  suite, and two opt-in benchmarks)
+- Test: `cargo test` (core store, write, query, and search suites;
+  CLI golden and subprocess tests; GTK app field and watcher tests;
+  two opt-in core benchmarks)
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings`
 - Format: `cargo fmt --all`
 - CI: `.github/workflows/ci.yml`, shape from Docket's hardened

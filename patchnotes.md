@@ -2,6 +2,15 @@
 
 Newest first.
 
+## v0.6.3 (2026-12-03)
+
+- Serialize overlapping CLI appends on Linux before reading the
+  note. Both successful appends persist without adding a lockfile
+  to the notes folder. (#4)
+- Publish each new note atomically at an unused path. If another
+  writer takes the destination, retry with the next collision
+  suffix and preserve the existing file. (#4)
+
 ## v0.6.2 (2026-12-03)
 
 - Reject missing option values before a following long flag. Pass
