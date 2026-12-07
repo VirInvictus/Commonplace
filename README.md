@@ -122,6 +122,10 @@ notes_dir = "~/Documents/Notes"
 The default notes folder is `~/Documents/Notes`. Saved searches use
 the nvUltra hotkey slots (`0`-`9`) and are shared with the app.
 
+## Reporting issues
+
+Use the [issue tracker](https://github.com/VirInvictus/Commonplace/issues) for reproducible defects. Include the project version, relevant environment details and reproduction steps; remove credentials and private data from logs or examples.
+
 ## License
 
 GPL-3.0. See `LICENSE`. The choice is forced by the upstream trees the
