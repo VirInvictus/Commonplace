@@ -126,6 +126,10 @@ the nvUltra hotkey slots (`0`-`9`) and are shared with the app.
 
 Use the [issue tracker](https://github.com/VirInvictus/Commonplace/issues) for reproducible defects. Include the project version, relevant environment details and reproduction steps; remove credentials and private data from logs or examples.
 
+## On the site
+
+The [Commonplace entry](https://virinvictus.github.io/codex/commonplace/) in the Vir Invictus software catalogue.
+
 ## License
 
 GPL-3.0. See `LICENSE`. The choice is forced by the upstream trees the
