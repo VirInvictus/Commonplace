@@ -18,6 +18,8 @@ path = "src/main.rs"
 commonplace-core = { path = "../commonplace-core" }
 gtk4 = { version = "0.11", features = ["v4_10"] }
 sourceview5 = "0.11"
+webkit6 = "0.6"
+comrak = "=1.0.0"
 # The house styling layer, the libadwaita replacement (spec row 71).
 # Consumption model per vir-gtk's own README: track main, Cargo.lock
 # pins the revision; upgrades are explicit `cargo update -p vir-gtk`

@@ -561,78 +561,34 @@ Shipped in v0.7.0 (2026-12-27).
 
 ## Phase 15: App: preview pane
 
-Platform facts first (crates §6, house §Q1): `webkit6 = "0.6"` (repo
-alive) against webkitgtk-6.0. The 6.0 API has **no `run_javascript`**
-(use `evaluate_javascript`/`call_async_javascript_function`) and **no
-scroll API at all**: scroll save/restore is JS-only, sequenced after
-load-finished, and `load_html` resets scroll (fresh document).
-Framework's proven architecture (house §Q1) is therefore the
-baseline: `load_html` with a custom-scheme base_uri for same-origin
-resources (fw-webview.c:677-686); post-load JS queued until
-LOAD_FINISHED via pending fields; scroll tracked by an injected
-200 ms-debounced user script posting `{anchor, scroll_y, frac}` to a
-script-message handler with a host-side synchronous cache (a JS
-round-trip cannot finish during dispose); reload = debounced full
-load_html + restore_position (anchor-then-scrollTo fallback).
-**In-place DOM replacement between markers (nvALT's marker-comment
-trick) is unproven in house and is the slicing hot-path experiment**,
-not the baseline: record both in the ledger. Security posture for
-untrusted notes: raw-HTML policy (Framework's `MD_FLAG_NOHTML`
-equivalent, or comrak's scrub-by-default with `unsafe` only where
-MathJax needs it) + a nav policy allowing only fragment jumps with
-external links handed to GtkUriLauncher (fw-webview.c:401-462);
-Viaduct's img-scheme + CSP rewrite is the alternative for remote
-images. Carry Framework's env-var gotchas into packaged-run notes
-(WebKitGTK sandbox vs Landlock; `WEBKIT_DISABLE_DMABUF_RENDERER` on
-Wayland, main.c:133-164).
+Shipped in v0.8.0 (2026-12-27).
 
-Ports [ALT]: live side-by-side preview with the debounce contract
-(0.05s small / 0.6s large, map §5 PreviewSlice.h); **>300KB slicing**:
-render ±64KB around the caret with 16KB fence lookback so WebKit
-never sees the whole file (map §5); in-place content swap between
-marker comments preserving scroll (map §5 m:650-666; see the
-baseline note above); scroll-to-edit via renderer sourcepos (Phase 6
-comrak sourcepos ↔ `PreviewSync` line math, map §5; blocks only:
-lists/description-list sourcepos is comrak's known weak spot, crates
-§1); themes: user CSS in XDG themes dir, import from file/URL,
-`#wrapper` wrap contract (map §5 theming); math (MathJax/KaTeX:
-DECISION which; no house evidence either way), mermaid,
-highlight.js with light/dark palette picked from background,
-wikilinks clickable in preview staying plain in code/math/diagrams
-(map §5 preview-js); preview templates with
-`{%title%}`/`{%style%}` slots (map §5); save-HTML export (map §5).
+- [x] Live WebKitGTK preview with 50 ms and 600 ms debounce, bounded
+      Unicode slices around the caret for large notes, in-place
+      content swapping, per-note anchor restoration, and source sync.
+- [x] Offline KaTeX, Mermaid, and highlight.js. Clickable wiki links,
+      literal ambiguous transclusions with candidate paths, XDG CSS
+      themes, template slots, and standalone HTML export.
+- [x] Spec and patchnotes updated. Marked integration remains a
+      macOS-specific cut.
 
-Cut with rationale [CP]: Marked handoff, `x-marked://stream/`,
-share-to-Marked (macOS app interop; map §5).
-
-- [ ] live preview + debounce contract (0.05s / 0.6s)
-- [ ] >300KB slicing contract
-- [ ] in-place content swap + scroll preservation
-- [ ] scroll-to-edit via sourcepos
-- [ ] themes (XDG dir, import, `#wrapper`) + templates
-- [ ] math DECISION answered; mermaid + highlight.js + wikilink injection
-- [ ] Show candidate paths for ambiguous transclusions using the
-      v0.6.4 engine resolution rules.
-- [ ] save-HTML export; the Marked cuts recorded in spec §4
-- [ ] docs carried: spec rows, patchnotes entry
+Phase-open re-diff: nvALT 3.1.1 (`bceb771`) ships Apex 1.1.62
+(`44eeff7`) and light/dark theme fixes (`85fb22d`, `cdf1b4e`).
+Commonplace keeps comrak and uses theme-specific local styles. The
+WebKit page stays loaded for DOM swaps and restores an anchor
+against the new source map.
 
 ## Phase 16: App: collections (notebooks)
 
-Ports [ULTRA]: unlimited simultaneous notebooks/collections, folder
-switcher (⌃⌘N analog), per-collection settings (extensions, default
-extension), subfolders displayed flat as `Sub/Note.md`, slash-titled
-note creation creating the folder (ultra §1), search scoped to the
-active collection [NV: single folder is the floor].
+Shipped in v0.8.0 (2026-12-27).
 
-Deliverables: multi-collection config, switcher UI, per-collection
-store instances. Tests: config round-trip, cross-collection
-isolation.
-
-- [ ] multi-collection config + switcher UI
-- [ ] per-collection settings + store instances
-- [ ] subfolder flat display + slash-title creation
-- [ ] config round-trip + isolation tests
-- [ ] docs carried: spec rows, patchnotes entry
+- [x] Folder switcher with separate active stores and watchers.
+      Configure allowed extensions and the default extension per
+      collection.
+- [x] Nested notes display as relative paths, and slash titles
+      create subfolders within the active collection.
+- [x] Config round-trip, path isolation, and legacy flat scan verified.
+      Spec, README, and patchnotes updated.
 
 ## Phase 17: App: tags UI, bookmarks, row editing
 
@@ -894,7 +850,7 @@ with v0.9.0, M3 is v1.0.0 itself.
 | v0.5.0 | 8-9 | the CLI arc: verbs, `--json` shapes, exit codes, config, saved searches, completions; the first runnable artifact; **M1 fires here** (shipped 2026-11-20) |
 | v0.6.0 | 10-11 | the app rises: GTK4 window, live list over a watched folder, and the search-field state machine, the phase the project exists for (shipped 2026-11-20) |
 | v0.7.0 | 12-14 | Editable pane, guarded autosave, and Markdown editing shortcuts (shipped 2026-12-27) |
-| v0.8.0 | 15-16 | live preview (WebKitGTK, slicing, themes) + collections |
+| v0.8.0 | 15-16 | Live preview, offline rendering assets, and collections (shipped 2026-12-27) |
 | v0.9.0 | 17-19 | tags UI/bookmarks/row editing, the URL scheme, preferences + theming; **M2 fires here** |
 | v0.10.0 | 20-21 | hardening (sync-safety, perf gates into CI) + importers |
 | v0.11.0 | 22-23 | the encryption gate answered (recommendation: defer past 1.0) + packaging (desktop, metainfo, Flatpak, `release.yml`) |
@@ -919,7 +875,7 @@ cut, verbatim tag messages).
 | Trash: `trash` crate in the app crate, engine keeps a delete boundary | 4 | decided (2026-11-17, confirmed per crates §3: crate 5.4 verified freedesktop-compliant; lands with the app crate at Phase 10+, the engine's delete takes the injected sink now) |
 | Link rewriting on rename | 4, 5 | Shipped in v0.3.0. v0.6.4 (2026-12-27) limits rewrites to links with a unique old and new target. Ambiguous transclusions stay literal. (#9) |
 | `Title:` metadata overrides displayed title, first line is filename source | 5 | decided (2026-11-17, confirmed in spec row 53; the fallback is the row-3 rule, which for a metadata-titled note yields nvALT's literal `Title: Foo`, pinned as the compatibility fixture per formats §1.7) |
-| Renderer: comrak behind core trait (1.0.0 on 2026-11-17) | 6 | decided (2026-11-20, crates §1: pinned `=1.0.0`, MSRV 1.89 inside stable CI; alternatives recorded: pulldown-cmark 0.13.6, libMultiMarkdown FFI). Wikilinks un-parsed by the renderer so needs-wiki detection fires (Apex parity); math dollars on. Wiring lands in the CLI crate now (export consumes it); the app crate joins at Phase 15 where its own options (unsafe + sanitize) are decided |
+| Renderer: comrak behind core trait (1.0.0 on 2026-11-17) | 6 | decided (2026-11-20, crates §1: pinned `=1.0.0`, MSRV 1.89 inside stable CI; alternatives recorded: pulldown-cmark 0.13.6, libMultiMarkdown FFI). Wikilinks un-parsed by the renderer so needs-wiki detection fires (Apex parity); math dollars on. Wiring lands in the CLI crate now (export consumes it); the app crate joined in Phase 15 with raw HTML scrubbed |
 | List widget: GtkListView + SingleSelection (house §Q3; no ColumnView anywhere in house) | 10 | decided (roadmap, house evidence) |
 | File watching: notify 8.x + debouncer-full in app crate, reconcile keys on path + re-stat | 10 | decided (2026-11-20, crates §2: notify 8.2.2, not the 9.0 rc; debouncer-full 0.7 merges Create+Rename atomic saves; v8's single pending From can mispair interleaved renames and the Phase 4 reconcile absorbs that, reconcile stays the truth) |
 | vir-gtk dependency shape: git dep on main, Cargo.lock pins the revision | 10 | decided (2026-11-20: vir-gtk is unpublished, its README pins this consumption model itself: "consumers track main while their Cargo.lock pins the exact revision"; upgrades are explicit cargo update -p vir-gtk events) |
@@ -934,8 +890,8 @@ cut, verbatim tag messages).
 | Undo contracts: undo dirties the file; group nesting during undo; per-note stacks with stored closures | 12 | decided (crosswalk §9, upstream behavior) |
 | Modifier-hold popovers | 12 | Dropped in v0.7.0. Word count has a visible display and a keyboard toggle. |
 | GlobalPrefs fan-out: typed setting-key subscriptions with excludingSender echo suppression | 19 | decided (crosswalk §7, upstream behavior) |
-| Preview baseline: Framework reload-with-anchor-restore; DOM replacement = unproven experiment | 15 | decided (house §Q1 + crates §6 scroll-API constraint) |
-| Preview math: MathJax vs KaTeX | 15 | open (no house evidence) |
+| Preview updates | 15 | v0.8.0 keeps the WebKit page loaded and replaces its content with source-anchor restoration. |
+| Preview math: KaTeX or MathJax | 15 | v0.8.0 bundles KaTeX and its fonts for offline use. |
 | Cmd-[0-9] namespace: bookmarks [ALT]; saved searches take Shift-Cmd-[0-9] [CP] | 17 | recommendation (contract §4B), confirm at phase |
 | Cmd-click create dedup: bind-or-refuse (upstream duplicates) | 18 | recommendation (contract §3B), confirm at phase |
 | HTML→Markdown: dom_smoothie + htmd (app crate side) | 21 | recommendation (crates §5), confirm at phase |

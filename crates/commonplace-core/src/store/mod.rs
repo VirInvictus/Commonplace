@@ -26,7 +26,7 @@ pub use write::{
 };
 
 use std::collections::HashMap;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -107,6 +107,78 @@ impl std::error::Error for StoreError {
     }
 }
 
+/// Admission and creation rules for an app collection. The default
+/// is the flat scan used by the existing store and CLI entry points.
+#[derive(Debug, Clone)]
+pub struct CollectionOptions {
+    recursive: bool,
+    extensions: Vec<String>,
+    default_extension: String,
+}
+
+impl Default for CollectionOptions {
+    fn default() -> Self {
+        Self {
+            recursive: false,
+            extensions: PLAIN_TEXT_EXTENSIONS
+                .iter()
+                .map(|extension| (*extension).to_owned())
+                .collect(),
+            default_extension: DEFAULT_EXTENSION.to_owned(),
+        }
+    }
+}
+
+impl CollectionOptions {
+    pub fn recursive(
+        extensions: impl IntoIterator<Item = impl AsRef<str>>,
+        default_extension: &str,
+    ) -> Result<Self, &'static str> {
+        let mut admitted = Vec::new();
+        for extension in extensions {
+            let extension = extension
+                .as_ref()
+                .trim()
+                .trim_start_matches('.')
+                .to_ascii_lowercase();
+            if extension.is_empty() || !extension.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+                return Err("Extensions must contain letters or digits");
+            }
+            if !admitted.contains(&extension) {
+                admitted.push(extension);
+            }
+        }
+        let default_extension = default_extension
+            .trim()
+            .trim_start_matches('.')
+            .to_ascii_lowercase();
+        if !admitted.contains(&default_extension) {
+            return Err("The default extension must be in the allowed list");
+        }
+        Ok(Self {
+            recursive: true,
+            extensions: admitted,
+            default_extension,
+        })
+    }
+
+    pub fn extensions(&self) -> &[String] {
+        &self.extensions
+    }
+
+    pub fn default_extension(&self) -> &str {
+        &self.default_extension
+    }
+
+    fn admits(&self, extension: &OsStr) -> bool {
+        self.extensions.iter().any(|allowed| {
+            extension
+                .as_encoded_bytes()
+                .eq_ignore_ascii_case(allowed.as_bytes())
+        })
+    }
+}
+
 /// The in-memory collection of loaded notes.
 ///
 /// `notes` is the arena, kept path-sorted: the sorted stable view of
@@ -122,6 +194,7 @@ pub struct Store {
     /// The collection folder the store was loaded from: every write
     /// operation creates, saves, renames, and deletes inside it.
     folder: PathBuf,
+    options: CollectionOptions,
 }
 
 impl Store {
@@ -170,10 +243,10 @@ impl Store {
     /// extension), lowercased: the collision-comparison key of the
     /// row-4 derivation. `skip` excludes one path (a rename never
     /// collides with itself).
-    fn taken_stems(&self, skip: Option<&Path>) -> Vec<String> {
+    fn taken_stems(&self, folder: &Path, skip: Option<&Path>) -> Vec<String> {
         self.notes
             .iter()
-            .filter(|n| Some(n.path.as_path()) != skip)
+            .filter(|note| note.path.parent() == Some(folder) && Some(note.path.as_path()) != skip)
             .map(|n| {
                 n.path
                     .file_stem()
@@ -194,48 +267,96 @@ pub struct LoadOutcome {
     pub warnings: Vec<LoadWarning>,
 }
 
-/// Load a notes folder: one flat scan (upstream scans depth-1 only;
-/// subfolders arrive with Phase 16), files admitted per the upstream
-/// plain-text table, each decoded UTF-8 with the recorded divergence
-/// rules.
+/// Load the flat notes folder used by existing callers.
 pub fn load_folder(folder: &Path) -> Result<LoadOutcome, StoreError> {
-    let mut entries: Vec<(OsString, PathBuf)> = Vec::new();
-    let reader = fs::read_dir(folder).map_err(|source| StoreError::FolderUnreadable {
-        path: folder.to_owned(),
-        source,
-    })?;
-    for entry in reader {
-        let entry = entry.map_err(|source| StoreError::FolderUnreadable {
-            path: folder.to_owned(),
-            source,
-        })?;
-        entries.push((entry.file_name(), entry.path()));
-    }
-    // Deterministic order: the OS gives no stable order, so entries
-    // are processed by file name; notes and warnings then both come
-    // out path-sorted. read_dir yields each entry once, so names are
-    // unique within the folder.
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    load_collection(folder, CollectionOptions::default())
+}
 
-    let mut store = Store {
-        notes: Vec::new(),
-        by_path: HashMap::new(),
-        folder: folder.to_owned(),
-    };
+/// Scan a collection using its own admission rules. Recursive scans
+/// skip hidden entries and symlinks so collections cannot overlap
+/// through links found inside them.
+pub fn load_collection(
+    folder: &Path,
+    options: CollectionOptions,
+) -> Result<LoadOutcome, StoreError> {
     let mut warnings = Vec::new();
-    for (name, path) in entries {
-        if let Some(note) = load_entry(&name, &path, &mut warnings) {
-            store.by_path.insert(note.path.clone(), store.notes.len());
-            store.notes.push(note);
+    let mut pending = vec![folder.to_owned()];
+    let mut notes = Vec::new();
+    while let Some(directory) = pending.pop() {
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(source) if directory == folder => {
+                return Err(StoreError::FolderUnreadable {
+                    path: directory,
+                    source,
+                });
+            }
+            Err(reason) => {
+                warnings.push(LoadWarning::ReadFailed {
+                    path: directory,
+                    reason: reason.to_string(),
+                });
+                continue;
+            }
+        };
+        for entry in entries {
+            let entry = entry.map_err(|source| StoreError::FolderUnreadable {
+                path: folder.to_owned(),
+                source,
+            })?;
+            let name = entry.file_name();
+            let path = entry.path();
+            if name.as_encoded_bytes().starts_with(b".") {
+                continue;
+            }
+            if options.recursive {
+                match entry.file_type() {
+                    Ok(kind) if kind.is_symlink() => continue,
+                    Ok(kind) if kind.is_dir() => {
+                        pending.push(path);
+                        continue;
+                    }
+                    Ok(_) => {}
+                    Err(reason) => {
+                        warnings.push(LoadWarning::ReadFailed {
+                            path,
+                            reason: reason.to_string(),
+                        });
+                        continue;
+                    }
+                }
+            }
+            if let Some(note) = load_entry(&name, &path, &options, &mut warnings) {
+                notes.push(note);
+            }
         }
     }
+    let mut store = Store {
+        notes,
+        by_path: HashMap::new(),
+        folder: folder.to_owned(),
+        options,
+    };
+    store.reindex();
+    warnings.sort_by(|left, right| warning_path(left).cmp(warning_path(right)));
     Ok(LoadOutcome { store, warnings })
+}
+
+fn warning_path(warning: &LoadWarning) -> &Path {
+    match warning {
+        LoadWarning::InvalidUtf8 { path } | LoadWarning::ReadFailed { path, .. } => path,
+    }
 }
 
 /// Admission and decode for one directory entry. `None` for entries
 /// that are not notes: dot-files, the upstream metadata filenames,
 /// unadmitted extensions, and anything that is not a regular file.
-fn load_entry(name: &OsStr, path: &Path, warnings: &mut Vec<LoadWarning>) -> Option<Note> {
+fn load_entry(
+    name: &OsStr,
+    path: &Path,
+    options: &CollectionOptions,
+    warnings: &mut Vec<LoadWarning>,
+) -> Option<Note> {
     let name_bytes = name.as_encoded_bytes();
     // Hidden files (catalogEntryAllowed:, NotationPrefs.m:1090-1091).
     if name_bytes.first() == Some(&b'.') {
@@ -254,16 +375,10 @@ fn load_entry(name: &OsStr, path: &Path, warnings: &mut Vec<LoadWarning>) -> Opt
     // extension still admits losslessly. Upstream's second admission
     // channel, legacy Mac OSTypes (m:1103-1108), has no Linux
     // equivalent and is not ported.
-    let extension_admitted = path
+    if !path
         .extension()
-        .map(|ext| {
-            PLAIN_TEXT_EXTENSIONS.iter().any(|allowed| {
-                ext.as_encoded_bytes()
-                    .eq_ignore_ascii_case(allowed.as_bytes())
-            })
-        })
-        .unwrap_or(false);
-    if !extension_admitted {
+        .is_some_and(|extension| options.admits(extension))
+    {
         return None;
     }
     // Only regular files: a directory named "folder.md" is not a note.

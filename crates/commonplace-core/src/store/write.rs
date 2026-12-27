@@ -139,7 +139,7 @@ impl Store {
         // A competing title or destination might have appeared since
         // the caller loaded the store. Keep its snapshot for comparing
         // the still-loaded referrers and use the disk scan for resolution.
-        let mut current = super::load_folder(&self.folder)
+        let mut current = super::load_collection(&self.folder, self.options.clone())
             .map_err(|super::StoreError::FolderUnreadable { source, .. }| source_error(source))?
             .store;
         let current_index = current.index_of(path).ok_or_else(|| {
@@ -151,23 +151,21 @@ impl Store {
         let before = LinkTargets::build(current.notes());
         let loaded = LinkTargets::build(self.notes());
 
+        self.check_collection_parent(path).map_err(source_error)?;
+        let parent = path.parent().unwrap_or(&self.folder);
         let extension = path
             .extension()
-            .and_then(|ext| ext.to_str())
-            .filter(|ext| {
-                super::PLAIN_TEXT_EXTENSIONS
-                    .iter()
-                    .any(|allowed| ext.eq_ignore_ascii_case(allowed))
-            })
-            .unwrap_or(DEFAULT_EXTENSION);
-        let stems = current.taken_stems(Some(path));
+            .filter(|extension| self.options.admits(extension))
+            .and_then(|extension| extension.to_str())
+            .unwrap_or(self.options.default_extension());
+        let stems = current.taken_stems(parent, Some(path));
         let filename = derive_filename(new_title, extension, |candidate| {
-            let destination = self.folder.join(format!("{candidate}.{extension}"));
+            let destination = parent.join(format!("{candidate}.{extension}"));
             stems.contains(&candidate.to_lowercase())
                 || (destination != path && destination.symlink_metadata().is_ok())
         });
         let mut renamed = original.clone();
-        renamed.path = self.folder.join(filename);
+        renamed.path = parent.join(filename);
         let content = rewrite_title_in_content(original.body.as_str(), new_title);
         update_note_body(&mut renamed, &content);
 
@@ -256,18 +254,19 @@ impl Store {
         if title.trim().is_empty() {
             return Err(WriteError::EmptyTitle);
         }
-        let mut stems = self.taken_stems(None);
+        let (directory, title) = self.creation_target(title)?;
+        let mut stems = self.taken_stems(&directory, None);
         let content = format!("{title}\n{body}");
         let staged =
-            StagedNote::new(&self.folder, content.as_bytes()).map_err(|source| WriteError::Io {
-                path: self.folder.clone(),
+            StagedNote::new(&directory, content.as_bytes()).map_err(|source| WriteError::Io {
+                path: directory.clone(),
                 source,
             })?;
         let path = loop {
-            let filename = derive_filename(title, DEFAULT_EXTENSION, |candidate| {
+            let filename = derive_filename(title, self.options.default_extension(), |candidate| {
                 stems.contains(&candidate.to_lowercase())
             });
-            let path = self.folder.join(&filename);
+            let path = directory.join(&filename);
             match publish_new_note(&staged.path, &path) {
                 Ok(()) => break path,
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
@@ -288,6 +287,80 @@ impl Store {
         self.notes.push(note.clone());
         self.reindex();
         Ok(note)
+    }
+
+    fn check_collection_parent(&self, path: &Path) -> io::Result<()> {
+        if !self.options.recursive {
+            return Ok(());
+        }
+        let Some(relative) = path
+            .parent()
+            .and_then(|parent| parent.strip_prefix(&self.folder).ok())
+        else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Path is outside the collection",
+            ));
+        };
+        let mut directory = self.folder.clone();
+        for part in relative.components() {
+            let std::path::Component::Normal(part) = part else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Invalid collection path",
+                ));
+            };
+            directory.push(part);
+            if !directory.symlink_metadata()?.is_dir() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Collection path no longer names a directory",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn creation_target<'a>(&self, title: &'a str) -> Result<(PathBuf, &'a str), WriteError> {
+        if !self.options.recursive || !title.contains('/') {
+            return Ok((self.folder.clone(), title));
+        }
+        let invalid = |path: PathBuf| WriteError::Io {
+            path,
+            source: io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Use a relative path inside the collection",
+            ),
+        };
+        let parts: Vec<_> = title.split('/').map(str::trim).collect();
+        if parts
+            .iter()
+            .any(|part| part.is_empty() || part.starts_with('.') || part.contains('\0'))
+        {
+            return Err(invalid(self.folder.join(title)));
+        }
+        let (name, parents) = parts.split_last().expect("split has at least one part");
+        let mut directory = self.folder.clone();
+        for folder in parents {
+            directory.push(folder);
+            match directory.symlink_metadata() {
+                Ok(metadata) if metadata.is_dir() => {}
+                Ok(_) => return Err(invalid(directory)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    fs::create_dir(&directory).map_err(|source| WriteError::Io {
+                        path: directory.clone(),
+                        source,
+                    })?;
+                }
+                Err(source) => {
+                    return Err(WriteError::Io {
+                        path: directory,
+                        source,
+                    });
+                }
+            }
+        }
+        Ok((directory, name))
     }
 
     /// Save a new body over an existing note: temp file, fsync,
@@ -330,7 +403,9 @@ impl Store {
         };
         let dir = path.parent().unwrap_or(Path::new("."));
         let write = || {
+            self.check_collection_parent(path)?;
             let staged = StagedNote::new(dir, new_body.as_bytes())?;
+            self.check_collection_parent(path)?;
             if let Some(original) = original {
                 check_note_snapshot(original)?;
             }
@@ -644,7 +719,7 @@ impl Store {
     /// `created` stays stable across such renames. The inotify layer
     /// (Phase 10) calls this as its fallback truth.
     pub fn reconcile(&mut self, folder: &Path) -> Result<ReconcileReport, super::StoreError> {
-        let outcome = crate::store::load_folder(folder)?;
+        let outcome = crate::store::load_collection(folder, self.options.clone())?;
         let mut report = ReconcileReport {
             warnings: outcome.warnings,
             ..ReconcileReport::default()

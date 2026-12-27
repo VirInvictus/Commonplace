@@ -81,7 +81,7 @@ impl Editor {
         view.set_right_margin(10);
         view.set_top_margin(8);
         view.set_bottom_margin(8);
-        view.add_css_class("monospace");
+        view.set_monospace(true);
         let scroll = gtk4::ScrolledWindow::builder()
             .child(&view)
             .vexpand(true)

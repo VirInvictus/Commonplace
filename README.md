@@ -24,7 +24,8 @@ shell (Phases 8-9, v0.5.0; see the CLI section below), and the GTK4
 app runs: the two-pane shell, the live list over a watched folder,
 and the one-field search machine (Phases 10-11, v0.6.0). The GTK
 editor has autosave, per-note undo, and Markdown shortcuts
-(Phases 12-14, v0.7.0). Preview and collections are next.
+(Phases 12-14, v0.7.0). Live Markdown preview and collections shipped
+in v0.8.0. Tags UI, deep links, and preferences are ahead.
 
 ## What it does
 
@@ -39,8 +40,8 @@ editor has autosave, per-note undo, and Markdown shortcuts
   style, keyboard-first like the original. The editor writes directly
   to plain-text notes.
 - Preview and export for Markdown/MultiMarkdown, in the nvALT/nvUltra
-  tradition (export is in the engine and the CLI today; the preview
-  pane ships with the app phases).
+  tradition. The desktop preview supports offline math, diagrams,
+  and code highlighting.
 
 Feature-level parity targets (NV core, nvALT, nvUltra) are pinned in
 `spec.md` with the research citations behind them.
@@ -67,7 +68,8 @@ cargo test --workspace
 
 The engine crate is dependency-free and tests headless; the CLI crate
 carries exactly one dependency (comrak, the Markdown renderer); the
-app crate needs GTK 4 and GtkSourceView 5 development libraries.
+app crate needs GTK 4, GtkSourceView 5, and WebKitGTK 6.0 development
+libraries. Preview scripts and fonts ship with the app.
 
 ## Editing
 
@@ -85,6 +87,26 @@ count. Highlighting and word count pause past 300 × 1024 characters.
 Ctrl+Shift+E opens the note with `$EDITOR`. If it is unset, choose an
 editor executable. Commonplace reloads edits made by the external
 editor when the note is clean.
+
+## Preview and collections
+
+Ctrl+Alt+P toggles the live preview. Double-click a rendered block to
+scroll to its source. **Save HTML** exports the whole note, including
+from the sliced preview of a large note. Ambiguous transclusions stay
+literal and list their candidate paths.
+
+Use **Theme** to import a CSS file, a CSS URL, or an HTML template.
+Themes live under `$XDG_DATA_HOME/commonplace/preview-themes` (by
+default `~/.local/share/commonplace/preview-themes`). CSS can target
+`#wrapper`. A template inserts the note at `{%content%}` and can use
+`{%title%}` and `{%style%}`.
+
+Use **Add folder** to add a collection, then switch between folders in
+the selector. **Collection settings** chooses allowed extensions and
+the default for new notes. Enter a title such as `Research/Entry` to
+create `Entry` in the `Research` subfolder. Each collection searches
+its own folder. The CLI continues to use `notes_dir` or its per-call
+`--dir` override.
 
 ## CLI
 

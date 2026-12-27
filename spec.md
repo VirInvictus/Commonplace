@@ -139,11 +139,11 @@ number from `roadmap.md`.
 | 36 | Per-note scroll/caret restore | ALT | 12 | delta §1 (3.0.40). Positions persist in the app config when the window closes. |
 | 37 | Word count, blank past 300 × 1024 characters | ALT | 12 | delta §1 (3.0.38). Ctrl+Shift+K toggles the count. |
 | 38 | Live preview, debounce 0.05s/0.6s | ALT | 15 | map §5 (`PreviewSlice.h`) |
-| 39 | Preview slicing >300KB (±64KB caret window) | ALT | 15 | map §5 |
-| 40 | In-place content swap + scroll-to-edit | ALT | 15 | map §5 (m:650-666, `PreviewSync`) |
+| 39 | Preview slicing above 300 × 1024 characters | ALT | 15 | map §5. Preview renders up to 64 × 1024 characters on either side of the caret plus bounded fence lookback. |
+| 40 | In-place content swap + scroll-to-edit | ALT | 15 | map §5 (m:650-666, `PreviewSync`). Preview restores its source anchor after swapping content, and double-clicking a block reveals its source line. |
 | 41 | Preview themes (CSS), editor themes (`.theme`) | ALT | 15, 19 | map §5 theming; format-compat goal |
-| 42 | MathJax/Mermaid/highlight.js injection + wikilinks in preview | ALT | 15 | map §5 preview-js; KaTeX is the Phase 15 gate |
-| 43 | Preview templates `{%title%}/{%style%}` | ALT | 15 | map §5 |
+| 42 | Local KaTeX, Mermaid, highlight.js, and preview wiki links | ALT, CP | 15 | map §5 preview-js. WebKit loads only app assets automatically. Raw HTML is scrubbed and ambiguous transclusions list candidate paths. |
+| 43 | Preview templates | ALT | 15 | map §5. A template uses `{%content%}`, `{%title%}`, and optional `{%style%}` slots. |
 | 44 | Export: multi-note, HTML + text (RTF/DOC cut, rationale) | NV, ALT | 7 | map §1.5; spec §4 |
 | 45 | Import: URL + Readability + markdownify | ALT | 21 | delta §1 (3.0.15/16) |
 | 46 | Simplenote: one-way importer only, no sync | CP | 21 | scoping decision 2026-11-17; upstream kept live sync (map §6) |
@@ -184,6 +184,17 @@ keeps the draft available to save as a copy. Watcher echoes retain
 undo history. A clean open buffer may reload external edits once
 input-method composition ends. The external editor receives the note
 file directly, and the normal watcher reads its changes.
+
+### App collections
+
+The app scans the active folder and its visible subfolders using
+that collection's extension settings. A relative slash title
+creates directories inside the active collection and uses the final
+component as the note title. Empty, absolute, dot-prefixed and
+parent components are refused. The recursive scan skips symlinks.
+The flat CLI entry point keeps its current admission and filename
+rules. Collection settings are top-level configuration keys so
+existing CLI writers preserve them without changing their folder.
 
 ## 6. Machine surfaces
 

@@ -25,7 +25,11 @@ impl<'a> NoteTransclusions<'a> {
     }
 
     pub fn expand(&self, note: &Note) -> String {
-        expand_transclusions_rooted(note.body.as_str(), Some(note.display_title()), &|label| {
+        self.expand_body(note.body.as_str(), Some(note.display_title()))
+    }
+
+    pub fn expand_body(&self, body: &str, root_title: Option<&str>) -> String {
+        expand_transclusions_rooted(body, root_title, &|label| {
             self.targets
                 .transclusion_target(self.notes, label)
                 .map(|target| target.body.as_str().to_owned())

@@ -443,3 +443,39 @@ fn load_10k_note_folder_benchmark() {
     );
     println!("loaded 10,000 notes in {elapsed:?}");
 }
+#[test]
+fn collections_are_recursive_scoped_and_keep_the_flat_entry_point() {
+    use commonplace_core::store::CollectionOptions;
+    let root = std::env::temp_dir().join(format!(
+        "commonplace-collection-test-{}",
+        std::process::id()
+    ));
+    let first = root.join("first");
+    let second = root.join("second");
+    fs::create_dir_all(first.join("Sub")).unwrap();
+    fs::create_dir_all(&second).unwrap();
+    fs::write(first.join("Top.md"), "Top\n").unwrap();
+    fs::write(first.join("Sub/Nested.txt"), "Nested\n").unwrap();
+    fs::write(second.join("Private.md"), "Private\n").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&second, first.join("Alias")).unwrap();
+
+    let options = CollectionOptions::recursive(["md", "txt"], "txt").unwrap();
+    let mut store = commonplace_core::store::load_collection(&first, options)
+        .unwrap()
+        .store;
+    assert_eq!(store.len(), 2);
+    assert_eq!(load_folder(&first).unwrap().store.len(), 1);
+    let created = store.create_note("Sub/New Group/Entry", "body").unwrap();
+    assert_eq!(created.path, first.join("Sub/New Group/Entry.txt"));
+    assert_eq!(created.display_title(), "Entry");
+    assert!(store.create_note("../second/Refused", "body").is_err());
+    assert!(store.create_note("/Absolute/Refused", "body").is_err());
+    #[cfg(unix)]
+    assert!(store.create_note("Alias/Refused", "body").is_err());
+    let report = store.reconcile(&first).unwrap();
+    assert!(report.added.is_empty());
+    assert_eq!(store.len(), 3);
+    assert_eq!(fs::read_dir(second).unwrap().count(), 1);
+    fs::remove_dir_all(root).unwrap();
+}

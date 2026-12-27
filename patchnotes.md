@@ -2,6 +2,17 @@
 
 Newest first.
 
+## v0.8.0 (2026-12-27): Preview Markdown and switch note collections
+
+- Render live Markdown beside the editor, with offline math, diagrams,
+  and code highlighting. Restore scroll across updates, jump to
+  source lines, and slice large notes around the caret.
+- Import preview themes and templates, save standalone HTML, and
+  show candidate paths when a transclusion is ambiguous.
+- Switch between collections with independent extension settings
+  and watchers. Create nested notes from slash titles. The CLI keeps
+  its existing single-folder behavior.
+
 ## v0.7.0 (2026-12-27): Edit notes with autosave and Markdown shortcuts
 
 - Edit directly in the GTK pane. Notes autosave against the file
