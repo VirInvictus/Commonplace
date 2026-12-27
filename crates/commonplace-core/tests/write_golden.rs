@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
+use commonplace_core::links::{LinkTarget, LinkTargets};
 use commonplace_core::store::{LoadWarning, load_folder};
 
 /// A scratch notes folder under the OS temp dir, removed on drop.
@@ -127,6 +128,106 @@ fn backlinks_follow_the_rename() {
     let index = store.link_index();
     assert_eq!(index.backlinks_to("Renamed Hub"), [1]);
     assert_eq!(index.backlinks_to("Hub Note"), &[] as &[usize]);
+}
+
+#[test]
+fn rename_leaves_folded_ambiguous_links_and_other_note_bytes_alone() {
+    let folder = TempFolder::new("rename-ambiguous");
+    let target = folder.write("One.md", "Café\nfirst note");
+    let other = folder.write("Two.md", "CAFE\nsecond note");
+    let referrer = folder.write("Links.md", "Links\r\n[[Cafe]] [[One]] [[Missing]]\r\n");
+    let mut store = load_folder(folder.path()).unwrap().store;
+
+    let index = store.link_index();
+    assert!(index.backlinks_to("Cafe").is_empty());
+    let position = |path: &Path| {
+        store
+            .notes()
+            .iter()
+            .position(|note| note.path == path)
+            .unwrap()
+    };
+    let from = position(&referrer);
+    assert_eq!(index.backlinks_for(position(&target)).definite, [from]);
+    assert_eq!(index.backlinks_for(position(&target)).candidates, [from]);
+    assert!(index.backlinks_for(position(&other)).definite.is_empty());
+    assert_eq!(index.backlinks_for(position(&other)).candidates, [from]);
+    store.rename_note(&target, "Renamed").unwrap();
+    assert_eq!(fs::read_to_string(other).unwrap(), "CAFE\nsecond note");
+    assert_eq!(
+        fs::read_to_string(referrer).unwrap(),
+        "Links\r\n[[Cafe]] [[Renamed]] [[Missing]]\r\n"
+    );
+}
+
+#[test]
+fn exact_link_candidates_count_paths_and_not_matching_fields() {
+    let first = TempFolder::new("links-first-folder");
+    let second = TempFolder::new("links-second-folder");
+    first.write("Café.md", "Café\nfirst note");
+    second.write("CAFE.md", "CAFE\nsecond note");
+    let first_store = load_folder(first.path()).unwrap().store;
+    let second_store = load_folder(second.path()).unwrap().store;
+
+    assert_eq!(
+        LinkTargets::build(first_store.notes()).resolve("cafe"),
+        LinkTarget::Unique(0)
+    );
+    let notes = [
+        first_store.notes()[0].clone(),
+        second_store.notes()[0].clone(),
+    ];
+    let targets = LinkTargets::build(&notes);
+    assert_eq!(targets.resolve("cafe"), LinkTarget::Ambiguous(&[0, 1]));
+    assert_eq!(targets.resolve("caf"), LinkTarget::Missing);
+}
+
+#[test]
+fn rename_never_rewrites_links_to_an_ambiguous_new_title() {
+    let folder = TempFolder::new("rename-destination");
+    let target = folder.write("Old.md", "Old\nmove me");
+    let referrer = folder.write("Links.md", "Links\n[[Old]]");
+    let mut store = load_folder(folder.path()).unwrap().store;
+    // The destination arrived after the caller loaded the store.
+    let occupied = folder.write("New.md", "New\nleave me alone");
+
+    let renamed = store.rename_note(&target, "New").unwrap();
+    assert_eq!(renamed.path, folder.path().join("New.1.md"));
+    assert_eq!(fs::read_to_string(occupied).unwrap(), "New\nleave me alone");
+    assert_eq!(fs::read_to_string(referrer).unwrap(), "Links\n[[Old]]");
+}
+
+#[test]
+fn rename_refuses_a_source_edited_since_loading() {
+    let folder = TempFolder::new("rename-stale-source");
+    let target = folder.write("Old.md", "Old\nbefore");
+    let referrer = folder.write("Links.md", "Links\n[[Old]]");
+    let mut store = load_folder(folder.path()).unwrap().store;
+    fs::write(&target, "Old\nafter!\r\n").unwrap();
+
+    assert!(store.rename_note(&target, "New").is_err());
+    assert_eq!(fs::read(target).unwrap(), b"Old\nafter!\r\n");
+    assert_eq!(fs::read(referrer).unwrap(), b"Links\n[[Old]]");
+    assert!(!folder.path().join("New.md").exists());
+}
+
+#[test]
+fn rename_skips_edited_backlinks_and_checks_new_title_competitors() {
+    let folder = TempFolder::new("rename-stale-links");
+    let target = folder.write("Old Alias.md", "Old\nfirst note");
+    let untouched = folder.write("Links.md", "Links\n[[Old]]");
+    let edited = folder.write("Edited.md", "Edited\n[[Old]] [[Old Alias]]");
+    let mut store = load_folder(folder.path()).unwrap().store;
+    fs::write(&edited, "Edited\nexternal edit [[Old Alias]]\n").unwrap();
+    let competitor = folder.write("Competitor.md", "Old\nnew title candidate");
+
+    store.rename_note(&target, "New").unwrap();
+    assert_eq!(fs::read(untouched).unwrap(), b"Links\n[[Old]]");
+    assert_eq!(
+        fs::read(edited).unwrap(),
+        b"Edited\nexternal edit [[Old Alias]]\n"
+    );
+    assert_eq!(fs::read(competitor).unwrap(), b"Old\nnew title candidate");
 }
 
 /// Row 61: conflict files are ordinary notes, and a create colliding
@@ -259,6 +360,24 @@ fn transclusion_cycles_are_detected() {
 
     // D -> C: acyclic.
     assert_eq!(store.transclusion_cycle_from(&d), None);
+}
+
+#[test]
+fn ambiguous_transclusion_branch_cannot_invent_or_hide_a_cycle() {
+    let folder = TempFolder::new("transclude-ambiguous-cycle");
+    let root = folder.write("Root.md", "Root\n{{Paper}}");
+    folder.write("Title Match.md", "Paper\n{{Root}}");
+    folder.write("Paper.md", "Stem Match\nno cycle");
+    let store = load_folder(folder.path()).unwrap().store;
+    assert_eq!(store.transclusion_cycle_from(&root), None);
+
+    fs::write(&root, "Root\n{{Paper}} {{Certain}}").unwrap();
+    let certain = folder.write("Certain.md", "Certain\n{{Root}}");
+    let store = load_folder(folder.path()).unwrap().store;
+    assert_eq!(
+        store.transclusion_cycle_from(&root),
+        Some(vec![root.clone(), certain, root])
+    );
 }
 
 /// Row 56 stays true through the write paths: warnings flow out of

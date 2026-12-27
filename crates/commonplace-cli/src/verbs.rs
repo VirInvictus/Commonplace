@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use commonplace_core::config::Config;
 use commonplace_core::export::{ExportFormat, export_note_to_dir, export_store_to_dir};
-use commonplace_core::render::{Renderer, expand_transclusions_rooted};
+use commonplace_core::render::{NoteTransclusions, Renderer};
 use commonplace_core::search::{FilterState, SortColumn, SortOptions};
 use commonplace_core::store::{Store, load_folder};
 use commonplace_core::tags::TagIndex;
@@ -555,18 +555,7 @@ fn render(env: &Env, invocation: &Invocation) -> VerbOutput {
         return VerbOutput::trouble(vec![format!("no note matches `{query}`")]);
     };
     let note = &ctx.store.notes()[index];
-    let expanded = expand_transclusions_rooted(
-        note.body.as_str(),
-        Some(note.display_title()),
-        &|interior| {
-            let key = commonplace_core::fold::fold(interior);
-            ctx.store
-                .notes()
-                .iter()
-                .find(|n| commonplace_core::fold::fold(n.display_title()) == key)
-                .map(|n| n.body.as_str().to_owned())
-        },
-    );
+    let expanded = NoteTransclusions::new(ctx.store.notes()).expand(note);
     text_success(
         invocation,
         "html",

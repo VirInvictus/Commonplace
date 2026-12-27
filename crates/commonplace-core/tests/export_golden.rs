@@ -173,6 +173,32 @@ fn html_export_expands_transclusions_before_rendering() {
 }
 
 #[test]
+fn html_export_holds_title_stem_conflicts_without_enabling_stem_only_links() {
+    let notes = TempFolder::new("html-ambiguous");
+    let root = notes.write("A.md", "Root\n\n{{Paper}} / {{B}} / {{Known}}\n");
+    notes.write("B.md", "Paper\n\ntitle candidate\n");
+    notes.write("Paper.md", "Other title\n\nstem candidate\n");
+    notes.write("Known.md", "Known\n\nunique content\n");
+    let store = load(notes.path()).store;
+    let out = TempFolder::new("html-ambiguous-out");
+
+    export_store_to_dir(&store, out.path(), ExportFormat::Html, &StubRenderer).unwrap();
+    let batch_html = fs::read_to_string(out.path().join("Root.html")).unwrap();
+    let single = export_note_to_dir(
+        &store,
+        store.find_by_path(&root).unwrap(),
+        out.path(),
+        ExportFormat::Html,
+        &StubRenderer,
+    )
+    .unwrap();
+    assert_eq!(fs::read_to_string(single).unwrap(), batch_html);
+    assert!(batch_html.contains("{{Paper}} / {{B}}"), "{batch_html}");
+    assert!(batch_html.contains("unique content"), "{batch_html}");
+    assert!(!batch_html.contains("candidate"), "{batch_html}");
+}
+
+#[test]
 fn text_export_does_not_expand_transclusions() {
     // Text is the body verbatim (row 69/70): expansion is a render
     // pipeline step, and expanding would break the byte-stable

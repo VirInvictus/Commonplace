@@ -6,6 +6,33 @@
 
 pub mod preview;
 
+use crate::links::LinkTargets;
+use crate::note::Note;
+
+/// The store-backed transclusion resolver shared by renderers and
+/// export. Reuse it to expand several notes from the same snapshot.
+pub struct NoteTransclusions<'a> {
+    notes: &'a [Note],
+    targets: LinkTargets,
+}
+
+impl<'a> NoteTransclusions<'a> {
+    pub fn new(notes: &'a [Note]) -> Self {
+        Self {
+            notes,
+            targets: LinkTargets::build(notes),
+        }
+    }
+
+    pub fn expand(&self, note: &Note) -> String {
+        expand_transclusions_rooted(note.body.as_str(), Some(note.display_title()), &|label| {
+            self.targets
+                .transclusion_target(self.notes, label)
+                .map(|target| target.body.as_str().to_owned())
+        })
+    }
+}
+
 /// Maximum transclusion expansion depth (row 67's runaway guard): a
 /// chain longer than this keeps its deeper `{{...}}` interiors literal.
 pub const MAX_EXPANSION_DEPTH: usize = 16;

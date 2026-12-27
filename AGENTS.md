@@ -95,6 +95,9 @@ Every roadmap phase runs the same loop, in this order:
   feature that wants an index keeps it derived (rebuildable), never
   authoritative. No cloud sync: files stay syncthing-safe by design.
 - Atomic writes only; the engine never leaves a half-written note.
+  Rename publishes complete bytes to an unoccupied destination before
+  removing the old path. It checks the source and each referrer
+  against the loaded snapshot before changing their files.
 
 ## Workflow: straight on main
 
@@ -136,7 +139,7 @@ the roadmap's documentation catch-up milestones (M1, M2, and Phase
 ## Release flow
 
 Standard fleet flow: bump `VERSION` + workspace `Cargo.toml` together,
-prepend the `patchnotes.md` entry (newest first, `## vX.Y.Z (YYYY-MM-DD)`
+prepend the `patchnotes.md` entry (newest first, `## vX.Y.Z (YYYY-MM-DD): Title`
 headings), tick the shipped `roadmap.md` boxes, then commit + push and
 wait for green CI before cutting the annotated `v*` tag (tag message =
 the full patchnotes entry, extracted verbatim, `--cleanup=verbatim`).

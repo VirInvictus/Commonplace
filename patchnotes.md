@@ -2,6 +2,17 @@
 
 Newest first.
 
+## v0.6.4 (2026-12-27): Preserve ambiguous note links
+
+- Keep ambiguous transclusions literal in `render` and HTML export.
+  Folded title duplicates and clashes between a title and another
+  note's filename stem leave the reference visible. (#9)
+- Distinguish definite backlinks from candidates. Rename updates
+  links only when both labels uniquely identify the same note.
+  It refuses a changed source, skips changed referrers, and keeps
+  occupied destination files intact. (#9)
+- Link to issue reporting and the project catalogue from the README.
+
 ## v0.6.3 (2026-12-03)
 
 - Serialize overlapping CLI appends on Linux before reading the

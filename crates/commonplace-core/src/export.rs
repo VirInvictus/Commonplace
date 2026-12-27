@@ -9,9 +9,8 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::fold::fold;
 use crate::note::Note;
-use crate::render::{Renderer, expand_transclusions_rooted};
+use crate::render::{NoteTransclusions, Renderer};
 use crate::store::Store;
 use crate::store::derive_filename;
 
@@ -68,8 +67,17 @@ pub fn export_store_to_dir(
     fs::create_dir_all(out_dir).map_err(|e| ExportError::OutDirCreate(e, out_dir.to_path_buf()))?;
     let mut outcome = ExportOutcome::default();
     let mut assigned: HashSet<String> = HashSet::new();
+    let transclusions =
+        (format == ExportFormat::Html).then(|| NoteTransclusions::new(store.notes()));
     for note in store.notes() {
-        match write_note_file(store, note, out_dir, format, renderer, &mut assigned) {
+        match write_note_file(
+            note,
+            out_dir,
+            format,
+            renderer,
+            &mut assigned,
+            transclusions.as_ref(),
+        ) {
             Ok(path) => outcome.written.push(path),
             Err(reason) => outcome.skipped.push(SkippedExport {
                 title: note.display_title().to_owned(),
@@ -92,17 +100,26 @@ pub fn export_note_to_dir(
 ) -> Result<PathBuf, ExportError> {
     fs::create_dir_all(out_dir).map_err(|e| ExportError::OutDirCreate(e, out_dir.to_path_buf()))?;
     let mut assigned: HashSet<String> = HashSet::new();
-    write_note_file(store, note, out_dir, format, renderer, &mut assigned)
-        .map_err(ExportError::Write)
+    let transclusions =
+        (format == ExportFormat::Html).then(|| NoteTransclusions::new(store.notes()));
+    write_note_file(
+        note,
+        out_dir,
+        format,
+        renderer,
+        &mut assigned,
+        transclusions.as_ref(),
+    )
+    .map_err(ExportError::Write)
 }
 
 fn write_note_file(
-    store: &Store,
     note: &Note,
     out_dir: &Path,
     format: ExportFormat,
     renderer: &dyn Renderer,
     assigned: &mut HashSet<String>,
+    transclusions: Option<&NoteTransclusions<'_>>,
 ) -> Result<PathBuf, String> {
     let extension = format.extension();
     let taken = |candidate: &str| {
@@ -112,19 +129,10 @@ fn write_note_file(
     let filename = derive_filename(note.display_title(), extension, taken);
     assigned.insert(filename[..filename.len() - extension.len() - 1].to_lowercase());
 
-    let content = match format {
-        // Text is the body verbatim (row 70's byte stability); no
-        // expansion, no rendering.
-        ExportFormat::PlainText => note.body.as_str().to_owned(),
-        // HTML runs the [CP] pipeline: expand transclusions
-        // pre-render (row 67, rooted at this note), then render
-        // (row 66), then wrap.
-        ExportFormat::Html => {
-            let expanded = expand_transclusions_rooted(
-                note.body.as_str(),
-                Some(note.display_title()),
-                &|interior| resolve_transclusion(store, interior),
-            );
+    let content = match transclusions {
+        None => note.body.as_str().to_owned(),
+        Some(transclusions) => {
+            let expanded = transclusions.expand(note);
             export_document_html(note.display_title(), &renderer.render_markdown(&expanded))
         }
     };
@@ -132,17 +140,6 @@ fn write_note_file(
     let path = out_dir.join(&filename);
     fs::write(&path, content.as_bytes()).map_err(|e| format!("write failed: {e}"))?;
     Ok(path)
-}
-
-/// The engine-side transclusion resolver (row 67's closure shape):
-/// folded exact-title equality over display titles.
-fn resolve_transclusion(store: &Store, interior: &str) -> Option<String> {
-    let key = fold(interior);
-    store
-        .notes()
-        .iter()
-        .find(|note| fold(note.display_title()) == key)
-        .map(|note| note.body.as_str().to_owned())
 }
 
 /// The minimal standalone HTML document (row 69): title escaped into

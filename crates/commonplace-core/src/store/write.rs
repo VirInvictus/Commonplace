@@ -1,7 +1,7 @@
 //! The store's write side: filename derivation with upstream's exact
 //! rules (spec row 4, `NotationFileManager.m:412-456`), atomic
 //! create/save (row 5: fsynced temp file, then publish), rename
-//! with revert-on-failure, the delete boundary (row 7), reconciliation
+//! without destination replacement, the delete boundary (row 7), reconciliation
 //! (row 63), and the two-handle write coalescer (row 62).
 
 use std::fmt;
@@ -12,6 +12,7 @@ use std::time::SystemTime;
 
 use super::Store;
 use crate::fold::fold;
+use crate::links::{LinkTarget, LinkTargets, rewrite_matching_links, wiki_links};
 use crate::note::{Note, NoteBody, NoteTitle};
 
 /// The default extension for new notes: upstream's PlainTextFormat
@@ -30,10 +31,8 @@ pub const TEMP_PREFIX: &str = ".commonplace-tmp-";
 /// measured the way Linux measures name limits (row 4).
 pub const FILENAME_CAP_BYTES: usize = 255;
 
-/// A write-path failure. Values, never panics: every disk failure is
-/// returned, and a failed rename leaves both the disk and the store
-/// untouched (`rename(2)` is atomic, so upstream's mid-flow revert
-/// (`NoteObject.m:817-823`) collapses into "nothing happened").
+/// A write-path failure. Rename checks the source and publishes to
+/// an unoccupied destination before removing the old path.
 #[derive(Debug)]
 pub enum WriteError {
     /// No note is loaded under this path.
@@ -115,136 +114,107 @@ pub fn derive_filename(
 }
 
 impl Store {
-    /// Rename a note to a new title: the filename derives under the
-    /// row-4 rules (the note's own extension is kept when still
-    /// admitted, per the keep rule at `NotationFileManager.m:423-428`),
-    /// `rename(2)` moves the file, and the CONTENT'S FIRST LINE is
-    /// rewritten to the new title so the rename survives a reload
-    /// (row 55 derives display titles from content; upstream kept the
-    /// title in its database and never touched content, a difference
-    /// the files-first model cannot afford). The atomic chain means a
-    /// failed rename reverts by construction: upstream's mid-flow
-    /// revert (`NoteObject.m:817-823`) could leave title and file
-    /// desynced; here nothing happens.
-    ///
-    /// A rename whose new title differs only by case is a real rename
-    /// (upstream compared case-sensitively, `_setTitleString:`
-    /// m:794-795); an identical title is a no-op.
+    /// Rename a note, keeping its admitted extension and updating its
+    /// stored title. Refuse a stale source or a destination taken
+    /// during the write. Inbound links follow only when both their
+    /// old labels and the new label uniquely identify the same note.
     pub fn rename_note(&mut self, path: &Path, new_title: &str) -> Result<Note, WriteError> {
         if new_title.trim().is_empty() {
             return Err(WriteError::EmptyTitle);
         }
-        let index = match self.index_of(path) {
-            Some(index) => index,
-            None => {
-                return Err(WriteError::NoteNotFound {
-                    path: path.to_owned(),
-                });
-            }
-        };
-        let old_display_title = self.notes[index].title.as_str().to_owned();
-        if new_title == old_display_title {
-            return Ok(self.notes[index].clone());
+        let index = self
+            .index_of(path)
+            .ok_or_else(|| WriteError::NoteNotFound {
+                path: path.to_owned(),
+            })?;
+        let original = &self.notes[index];
+        if new_title == original.display_title() {
+            return Ok(original.clone());
         }
-        let old_path = self.notes[index].path.clone();
+        let source_error = |source| WriteError::Io {
+            path: path.to_owned(),
+            source,
+        };
 
-        // Keep the note's own extension when it is still admitted
-        // (m:423-428); new names otherwise take the default.
-        let extension = old_path
+        // A competing title or destination might have appeared since
+        // the caller loaded the store. Keep its snapshot for comparing
+        // the still-loaded referrers and use the disk scan for resolution.
+        let mut current = super::load_folder(&self.folder)
+            .map_err(|super::StoreError::FolderUnreadable { source, .. }| source_error(source))?
+            .store;
+        let current_index = current.index_of(path).ok_or_else(|| {
+            source_error(io::Error::new(
+                io::ErrorKind::NotFound,
+                "rename source is no longer a note",
+            ))
+        })?;
+        let before = LinkTargets::build(current.notes());
+        let loaded = LinkTargets::build(self.notes());
+
+        let extension = path
             .extension()
-            .map(|e| e.to_string_lossy().into_owned())
-            .filter(|e| {
-                crate::store::PLAIN_TEXT_EXTENSIONS
+            .and_then(|ext| ext.to_str())
+            .filter(|ext| {
+                super::PLAIN_TEXT_EXTENSIONS
                     .iter()
-                    .any(|allowed| e.eq_ignore_ascii_case(allowed))
+                    .any(|allowed| ext.eq_ignore_ascii_case(allowed))
             })
-            .unwrap_or_else(|| DEFAULT_EXTENSION.to_owned());
-        let stems = self.taken_stems(Some(&old_path));
-        let folder = self.folder.clone();
-        let taken = |candidate: &str| {
-            let folded_candidate = candidate.to_lowercase();
-            stems.contains(&folded_candidate)
-                || folder.join(format!("{candidate}.{extension}")).exists()
-        };
-        let filename = derive_filename(new_title, &extension, taken);
-        let new_path = folder.join(&filename);
-        let final_path = new_path.clone();
+            .unwrap_or(DEFAULT_EXTENSION);
+        let stems = current.taken_stems(Some(path));
+        let filename = derive_filename(new_title, extension, |candidate| {
+            let destination = self.folder.join(format!("{candidate}.{extension}"));
+            stems.contains(&candidate.to_lowercase())
+                || (destination != path && destination.symlink_metadata().is_ok())
+        });
+        let mut renamed = original.clone();
+        renamed.path = self.folder.join(filename);
+        let content = rewrite_title_in_content(original.body.as_str(), new_title);
+        update_note_body(&mut renamed, &content);
 
-        // Rewrite the title where the content says it is: the
-        // metadata Title: key when a block carries one (row 53),
-        // otherwise the content's first line. Everything else stays
-        // byte for byte. Two atomic legs: the retitled content lands
-        // at the OLD path first (so a failure there is a clean
-        // no-op), then the move; a move failure rolls the content
-        // back best-effort.
-        let new_content = rewrite_title_in_content(
-            self.notes[index].body.as_str(),
-            &old_display_title,
-            new_title,
-        );
-        let old_content = self.notes[index].body.as_str().as_bytes().to_vec();
-        atomic_write(&old_path, new_content.as_bytes())?;
-        if new_path != old_path
-            && let Err(source) = fs::rename(&old_path, &new_path)
-        {
-            let _ = atomic_write(&old_path, &old_content);
-            return Err(WriteError::Io {
-                path: old_path.clone(),
-                source,
-            });
-        }
-
-        let note = &mut self.notes[index];
-        note.path = new_path;
-        note.body = NoteBody::of(&new_content);
-        note.title = NoteTitle::from_body(note.body.as_str());
-        let parsed = crate::metadata::parse_metadata(&new_content);
-        note.title_override = parsed
-            .metadata
-            .title()
-            .map(|t| t.trim().to_owned())
-            .filter(|t| !t.is_empty());
-        note.folded_title = fold(note.display_title()).into_boxed_str();
-        if let Ok(meta) = fs::metadata(&note.path) {
-            if let Ok(mtime) = meta.modified() {
-                note.mtime = mtime;
+        current.notes[current_index] = renamed.clone();
+        let after = LinkTargets::build(current.notes());
+        let label = renamed.display_title();
+        let sample = format!("[[{label}]]");
+        let label_is_valid = wiki_links(&sample)
+            .first()
+            .is_some_and(|link| link.text == label);
+        let mut inbound = Vec::new();
+        if label_is_valid && after.resolve(label) == LinkTarget::Unique(current_index) {
+            let follows_source = |old_label: &str| {
+                loaded.resolve(old_label) == LinkTarget::Unique(index)
+                    && before.resolve(old_label) == LinkTarget::Unique(current_index)
+            };
+            for (referrer_index, referrer) in self.notes.iter().enumerate() {
+                if referrer_index == index {
+                    continue;
+                }
+                if let Some(body) =
+                    rewrite_matching_links(referrer.body.as_str(), label, follows_source)
+                {
+                    inbound.push((referrer.path.clone(), body));
+                }
             }
-            if let Ok(created) = meta.created() {
-                note.created = created;
-            }
-            note.size = meta.len();
-        }
-        self.reindex();
-        // Row 65's [CP] improvement: inbound [[links]] matching the
-        // old title fold to the new title. The extractor lands with
-        // Phase 5; the hookup call is already here.
-        self.rewrite_inbound_links(&old_display_title, new_title);
-        match self.index_of(&final_path) {
-            Some(i) => Ok(self.notes[i].clone()),
-            None => Err(WriteError::NoteNotFound { path: final_path }),
-        }
-    }
-
-    /// The rename-time link rewrite (row 65's [CP] improvement),
-    /// called by [`Store::rename_note`] after a successful rename:
-    /// notes whose bodies carry `[[links]]` matching the old display
-    /// title (folded) are rewritten to the new title and atomically
-    /// saved. Best effort: a note whose rewrite fails to write keeps
-    /// its old link, which upstream behavior (a never-rewriting stub)
-    /// treats as the norm.
-    pub(crate) fn rewrite_inbound_links(&mut self, old_title: &str, new_title: &str) {
-        let old_folded = fold(old_title);
-        let mut rewrites: Vec<(PathBuf, String)> = Vec::new();
-        for note in &self.notes {
-            if let Some(new_body) =
-                crate::links::rewrite_links_for_rename(note.body.as_str(), &old_folded, new_title)
+            if let Some(body) = rewrite_matching_links(renamed.body.as_str(), label, follows_source)
             {
-                rewrites.push((note.path.clone(), new_body));
+                update_note_body(&mut renamed, &body);
             }
         }
-        for (path, new_body) in rewrites {
-            let _ = self.save_note(&path, &new_body);
+
+        write_renamed_note(original, &renamed)?;
+        if let Ok(meta) = fs::metadata(&renamed.path) {
+            renamed.mtime = meta.modified().unwrap_or(renamed.mtime);
+            renamed.created = meta.created().unwrap_or(renamed.created);
+            renamed.size = meta.len();
         }
+        self.notes[index] = renamed.clone();
+        self.reindex();
+
+        // Referrer updates are best effort. In particular, an edit
+        // made outside this store takes precedence over a link rewrite.
+        for (path, body) in inbound {
+            let _ = self.save_note_inner(&path, &body, true);
+        }
+        Ok(renamed)
     }
 
     /// Delete a note through the injected removal sink: the engine
@@ -328,6 +298,15 @@ impl Store {
     /// that also re-tag or re-link must re-run their indexes; a
     /// structural consumer (the Phase 3 filter state) must be reset.
     pub fn save_note(&mut self, path: &Path, new_body: &str) -> Result<Note, WriteError> {
+        self.save_note_inner(path, new_body, false)
+    }
+
+    fn save_note_inner(
+        &mut self,
+        path: &Path,
+        new_body: &str,
+        check_snapshot: bool,
+    ) -> Result<Note, WriteError> {
         let index = match self.index_of(path) {
             Some(index) => index,
             None => {
@@ -336,21 +315,24 @@ impl Store {
                 });
             }
         };
-        atomic_write(path, new_body.as_bytes())?;
+        let dir = path.parent().unwrap_or(Path::new("."));
+        let write = || {
+            let staged = StagedNote::new(dir, new_body.as_bytes())?;
+            if check_snapshot {
+                check_rename_snapshot(&self.notes[index])?;
+            }
+            fs::rename(&staged.path, path)
+        };
+        write().map_err(|source| WriteError::Io {
+            path: path.to_owned(),
+            source,
+        })?;
         let meta = fs::metadata(path).map_err(|source| WriteError::Io {
             path: path.to_owned(),
             source,
         })?;
         let note = &mut self.notes[index];
-        note.body = NoteBody::of(new_body);
-        note.title = NoteTitle::from_body(note.body.as_str());
-        let parsed = crate::metadata::parse_metadata(new_body);
-        note.title_override = parsed
-            .metadata
-            .title()
-            .map(|t| t.trim().to_owned())
-            .filter(|t| !t.is_empty());
-        note.folded_title = fold(note.display_title()).into_boxed_str();
+        update_note_body(note, new_body);
         note.created = meta
             .created()
             .unwrap_or(meta.modified().unwrap_or(SystemTime::UNIX_EPOCH));
@@ -360,13 +342,97 @@ impl Store {
     }
 }
 
+fn update_note_body(note: &mut Note, body: &str) {
+    note.body = NoteBody::of(body);
+    note.title = NoteTitle::from_body(body);
+    note.title_override = crate::metadata::parse_metadata(body)
+        .metadata
+        .title()
+        .map(|title| title.trim().to_owned())
+        .filter(|title| !title.is_empty());
+    note.folded_title = fold(note.display_title()).into_boxed_str();
+}
+
+fn check_rename_snapshot(note: &Note) -> io::Result<()> {
+    let bytes = fs::read(&note.path)?;
+    let metadata = fs::metadata(&note.path)?;
+    let unchanged = metadata.len() == note.size
+        && metadata.modified().unwrap_or(note.mtime) == note.mtime
+        && metadata.created().unwrap_or(note.created) == note.created
+        && NoteBody::from_utf8(&bytes).as_ref() == Ok(&note.body);
+    if unchanged {
+        Ok(())
+    } else {
+        Err(io::Error::other("note changed since it was loaded"))
+    }
+}
+
+fn write_renamed_note(original: &Note, renamed: &Note) -> Result<(), WriteError> {
+    let source_error = |source| WriteError::Io {
+        path: original.path.clone(),
+        source,
+    };
+    let destination_error = |source| WriteError::Io {
+        path: renamed.path.clone(),
+        source,
+    };
+    let body = renamed.body.as_str().as_bytes();
+    let folder = renamed.path.parent().unwrap_or(Path::new("."));
+    let staged = StagedNote::new(folder, body).map_err(destination_error)?;
+    let source_entry = original.path.symlink_metadata().map_err(source_error)?;
+    check_rename_snapshot(original).map_err(source_error)?;
+    if original.path == renamed.path {
+        return fs::rename(&staged.path, &renamed.path).map_err(destination_error);
+    }
+
+    // Publish complete bytes without replacing another file. Keep
+    // the old file until publication succeeds and it is rechecked.
+    let staged_entry = staged.path.symlink_metadata().map_err(destination_error)?;
+    publish_new_note(&staged.path, &renamed.path).map_err(destination_error)?;
+    let remove_source = || {
+        check_rename_snapshot(original)?;
+        if !same_file(&source_entry, &original.path.symlink_metadata()?) {
+            return Err(io::Error::other("rename source was replaced"));
+        }
+        fs::remove_file(&original.path)
+    };
+    if let Err(source) = remove_source() {
+        if renamed
+            .path
+            .symlink_metadata()
+            .is_ok_and(|entry| same_file(&staged_entry, &entry))
+            && fs::read(&renamed.path).is_ok_and(|bytes| bytes == body)
+        {
+            let _ = fs::remove_file(&renamed.path);
+        }
+        return Err(source_error(source));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn same_file(first: &fs::Metadata, second: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    first.dev() == second.dev() && first.ino() == second.ino()
+}
+
+#[cfg(not(unix))]
+fn same_file(first: &fs::Metadata, second: &fs::Metadata) -> bool {
+    first
+        .created()
+        .is_ok_and(|created| second.created().ok() == Some(created))
+        && first.len() == second.len()
+        && first.modified().ok() == second.modified().ok()
+}
+
 /// Rewrite a note's title where the content says it is, for renames
 /// under row 53: a metadata block carrying a `Title:` key gets that
 /// line's value replaced in place (the block, its fences, and every
 /// other key survive); a metadata block WITHOUT a `Title:` key gains
 /// one at the block's top; a body without a block gets its first line
 /// replaced. Everything else stays byte for byte.
-fn rewrite_title_in_content(content: &str, old_title: &str, new_title: &str) -> String {
+fn rewrite_title_in_content(content: &str, new_title: &str) -> String {
     let parsed = crate::metadata::parse_metadata(content);
     if parsed.end_offset == 0 {
         // No metadata block: replace the first line (or the whole
@@ -417,7 +483,6 @@ fn rewrite_title_in_content(content: &str, old_title: &str, new_title: &str) -> 
         }
         rebuilt.push_str(line);
     }
-    let _ = old_title;
     rebuilt + rest
 }
 
@@ -445,18 +510,6 @@ impl LinesInclusive for str {
 fn is_open_fence(line: &str) -> bool {
     let trimmed = line.trim_end_matches('\n');
     trimmed.len() >= 3 && trimmed.chars().all(|c| c == '-')
-}
-
-/// Atomic replacement per row 5. A crash before the rename leaves
-/// only a hidden temporary file.
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), WriteError> {
-    let dir = path.parent().unwrap_or(Path::new("."));
-    StagedNote::new(dir, bytes)
-        .and_then(|staged| fs::rename(&staged.path, path))
-        .map_err(|source| WriteError::Io {
-            path: path.to_owned(),
-            source,
-        })
 }
 
 struct StagedNote {
@@ -1023,7 +1076,7 @@ mod tests {
         let mut store = crate::store::load_folder(&dir).unwrap().store;
         let note = store.create_note("Solid", "content").unwrap();
         // Deterministic failure injection: the collection folder
-        // vanishes, so rename(2) gets ENOENT.
+        // vanishes before rename can stage the note.
         fs::remove_dir_all(&dir).unwrap();
         assert!(matches!(
             store.rename_note(&note.path, "Moved Somewhere"),
@@ -1033,6 +1086,29 @@ mod tests {
         // under the old path with the old title.
         let still = store.find_by_path(&note.path).unwrap();
         assert_eq!(still.title.as_str(), "Solid");
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn rename_publication_refuses_a_destination_taken_after_planning() {
+        let dir = scratch("rename-race");
+        let mut store = crate::store::load_folder(&dir).unwrap().store;
+        let source = store.create_note("Original", "source text").unwrap();
+        let mut planned = source.clone();
+        planned.path = dir.join("Destination.md");
+        update_note_body(&mut planned, "Destination\nsource text");
+        fs::write(&planned.path, b"Destination\nother writer\r\n").unwrap();
+
+        let error = write_renamed_note(&source, &planned).unwrap_err();
+        assert!(
+            matches!(error, WriteError::Io { source, .. } if source.kind() == io::ErrorKind::AlreadyExists)
+        );
+        assert_eq!(fs::read(&source.path).unwrap(), b"Original\nsource text");
+        assert_eq!(
+            fs::read(&planned.path).unwrap(),
+            b"Destination\nother writer\r\n"
+        );
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
         cleanup(&dir);
     }
 

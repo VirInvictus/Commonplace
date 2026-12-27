@@ -230,8 +230,9 @@ boundary so core stays dependency-free. Atomic writes [ALT]: temp +
 rename; upstream's `FSExchangeObjects` maps to std's `rename(2)`
 atomic replace (spec row 5's recorded divergence: the dependency-free
 core originally used rename for both. As of v0.6.3, creation uses
-atomic no-replace publication and retries occupied names. Readers
-still see only complete notes).
+atomic no-replace publication and retries occupied names. As of
+v0.6.4, rename publishes complete bytes without replacing a
+destination, then removes the checked source).
 External-change detection [ALT]: mtime+size reconciliation pass
 (inotify joins at Phase 10; the reconciliation algorithm lands here,
 `synchronizeNotesFromDirectory` semantics; crates §2: atomic saves
@@ -682,6 +683,8 @@ share-to-Marked (macOS app interop; map §5).
 - [ ] scroll-to-edit via sourcepos
 - [ ] themes (XDG dir, import, `#wrapper`) + templates
 - [ ] math DECISION answered; mermaid + highlight.js + wikilink injection
+- [ ] Show candidate paths for ambiguous transclusions using the
+      v0.6.4 engine resolution rules.
 - [ ] save-HTML export; the Marked cuts recorded in spec §4
 - [ ] docs carried: spec rows, patchnotes entry
 
@@ -730,6 +733,8 @@ binding: live preview needs none) [CP].
 
 - [ ] tag sidebar + tag-token chips + multi-note apply
 - [ ] in-row title/tag editing (Phase 10's DECISION pays here)
+- [ ] Show definite backlinks and ambiguous candidate paths before
+      a rename. Revalidate before applying the v0.6.4 rewrite rules.
 - [ ] bookmarks/snapback
 - [ ] saved searches on hotkey slots
 - [ ] docs carried: spec rows, patchnotes entry
@@ -984,7 +989,7 @@ cut, verbatim tag messages).
 | Tag matching: nvALT prefix default, strict flag | 2 | decided (roadmap) |
 | Diacritic folding: on | 2 | decided (roadmap) |
 | Trash: `trash` crate in the app crate, engine keeps a delete boundary | 4 | decided (2026-11-17, confirmed per crates §3: crate 5.4 verified freedesktop-compliant; lands with the app crate at Phase 10+, the engine's delete takes the injected sink now) |
-| Link rewriting on rename: YES (upstream's hook is an empty stub) | 4 | decided (contract §3B) [CP improvement] |
+| Link rewriting on rename | 4, 5 | Shipped in v0.3.0. v0.6.4 (2026-12-27) limits rewrites to links with a unique old and new target. Ambiguous transclusions stay literal. (#9) |
 | `Title:` metadata overrides displayed title, first line is filename source | 5 | decided (2026-11-17, confirmed in spec row 53; the fallback is the row-3 rule, which for a metadata-titled note yields nvALT's literal `Title: Foo`, pinned as the compatibility fixture per formats §1.7) |
 | Renderer: comrak behind core trait (1.0.0 on 2026-11-17) | 6 | decided (2026-11-20, crates §1: pinned `=1.0.0`, MSRV 1.89 inside stable CI; alternatives recorded: pulldown-cmark 0.13.6, libMultiMarkdown FFI). Wikilinks un-parsed by the renderer so needs-wiki detection fires (Apex parity); math dollars on. Wiring lands in the CLI crate now (export consumes it); the app crate joins at Phase 15 where its own options (unsafe + sanitize) are decided |
 | List widget: GtkListView + SingleSelection (house §Q3; no ColumnView anywhere in house) | 10 | decided (roadmap, house evidence) |

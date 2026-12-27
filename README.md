@@ -108,6 +108,11 @@ folder. Concurrent creates that choose the same filename use
 distinct paths. Directory locking coordinates CLI processes on
 the same machine. External editors manage their own writes.
 
+`render` and HTML export expand `{{Title}}` when a single note has
+that display title and no other note shares the name as a filename
+stem. Matching uses the same case and accent folding as search.
+Missing or ambiguous references stay visible as `{{Title}}`.
+
 Config lives at `~/.config/commonplace/config.toml` (override the path
 with `COMMONPLACE_CONFIG`; override the folder per call with `--dir`):
 

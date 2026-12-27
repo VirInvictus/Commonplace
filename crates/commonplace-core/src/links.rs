@@ -13,8 +13,8 @@
 //! Upstream stored a link as a `nvalt://find/<title>` SEARCH url: a
 //! link resolves through the search engine and never creates a note.
 //! Commonplace keeps that search semantics and adds the recorded [CP]
-//! improvement (rows 25/65): a rename rewrites inbound links whose
-//! text matches the old title (folded). `{{transclusion}}` is
+//! improvement (rows 25/65): a rename rewrites only links that can
+//! follow the same note unambiguously. `{{transclusion}}` is
 //! recognized with cycle detection; expansion is Phase 6/15.
 
 use std::collections::HashMap;
@@ -134,55 +134,160 @@ pub fn transclusions(body: &str) -> Vec<String> {
     out
 }
 
-/// Rewrite inbound links for a rename (row 65's [CP] improvement):
-/// every link whose folded text matches `old_folded` gets its
-/// interior replaced with the new title. `None` when the body carries
-/// no matching link (callers skip the write).
+/// Replace an already selected folded label within a body. This
+/// text-only helper has no knowledge of note identity or ambiguity.
 pub fn rewrite_links_for_rename(body: &str, old_folded: &str, new_title: &str) -> Option<String> {
-    let links = wiki_links(body);
-    let mut changed = false;
+    rewrite_matching_links(body, new_title, |label| fold(label) == old_folded)
+}
+
+pub(crate) fn rewrite_matching_links(
+    body: &str,
+    new_title: &str,
+    matches: impl Fn(&str) -> bool,
+) -> Option<String> {
     let mut out = String::with_capacity(body.len());
     let mut cursor = 0usize;
-    for link in links {
-        if fold(&link.text) == old_folded {
+    for link in wiki_links(body) {
+        if matches(&link.text) {
             out.push_str(&body[cursor..link.start]);
             out.push_str(new_title);
             cursor = link.end;
-            changed = true;
         }
     }
-    if !changed {
+    if cursor == 0 {
         return None;
     }
     out.push_str(&body[cursor..]);
     Some(out)
 }
 
-/// The derived link index: folded link text -> the arena indexes of
-/// notes whose bodies link to it. Rebuildable from bodies alone.
+/// Exact candidates in the note arena used to build a [`LinkTargets`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkTarget<'a> {
+    Missing,
+    Unique(usize),
+    Ambiguous(&'a [usize]),
+}
+
+/// Folded display titles and filename stems for one snapshot of the
+/// note arena. Each path can count only once for a given label.
+#[derive(Debug, Default, Clone)]
+pub struct LinkTargets {
+    candidates: HashMap<String, Vec<usize>>,
+}
+
+impl LinkTargets {
+    pub fn build(notes: &[Note]) -> Self {
+        let mut candidates: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, note) in notes.iter().enumerate() {
+            let title = note.folded_title.as_ref();
+            candidates.entry(title.to_owned()).or_default().push(index);
+            if let Some(stem) = note.path.file_stem() {
+                let stem = fold(&stem.to_string_lossy());
+                if stem != title {
+                    candidates.entry(stem).or_default().push(index);
+                }
+            }
+        }
+        Self { candidates }
+    }
+
+    /// Report every exact candidate, even when one matches by title
+    /// and another matches by stem. Search still uses its own ranking.
+    pub fn resolve(&self, label: &str) -> LinkTarget<'_> {
+        self.resolve_folded(&fold(label))
+    }
+
+    fn resolve_folded(&self, label: &str) -> LinkTarget<'_> {
+        match self.candidates.get(label).map(Vec::as_slice).unwrap_or(&[]) {
+            [] => LinkTarget::Missing,
+            [index] => LinkTarget::Unique(*index),
+            indexes => LinkTarget::Ambiguous(indexes),
+        }
+    }
+
+    pub(crate) fn transclusion_target<'n>(
+        &self,
+        notes: &'n [Note],
+        label: &str,
+    ) -> Option<&'n Note> {
+        let folded = fold(label);
+        let LinkTarget::Unique(index) = self.resolve_folded(&folded) else {
+            return None;
+        };
+        // A stem can disqualify a title match, but a stem alone has
+        // never been enough to embed the body in rendered output.
+        let note = &notes[index];
+        (note.folded_title.as_ref() == folded).then_some(note)
+    }
+}
+
+/// Source arena indexes for links into one target note. A source can
+/// appear in both lists when its body uses different labels.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Backlinks<'a> {
+    pub definite: &'a [usize],
+    pub candidates: &'a [usize],
+}
+
+#[derive(Debug, Default, Clone)]
+struct InboundLinks {
+    definite: Vec<usize>,
+    candidates: Vec<usize>,
+}
+
+/// The derived backlink index over one snapshot of the note arena.
 #[derive(Debug, Default, Clone)]
 pub struct LinkIndex {
-    backlinks: HashMap<String, Vec<usize>>,
+    targets: LinkTargets,
+    inbound: Vec<InboundLinks>,
 }
 
 impl LinkIndex {
     pub fn build(notes: &[Note]) -> Self {
-        let mut backlinks: HashMap<String, Vec<usize>> = HashMap::new();
-        for (i, note) in notes.iter().enumerate() {
+        let targets = LinkTargets::build(notes);
+        let mut inbound = vec![InboundLinks::default(); notes.len()];
+        for (source, note) in notes.iter().enumerate() {
             for link in wiki_links(note.body.as_str()) {
-                backlinks.entry(fold(&link.text)).or_default().push(i);
+                match targets.resolve(&link.text) {
+                    LinkTarget::Unique(target) => {
+                        record_source(&mut inbound[target].definite, source)
+                    }
+                    LinkTarget::Ambiguous(candidates) => {
+                        for &target in candidates {
+                            record_source(&mut inbound[target].candidates, source);
+                        }
+                    }
+                    LinkTarget::Missing => {}
+                }
             }
         }
-        LinkIndex { backlinks }
+        Self { targets, inbound }
     }
 
-    /// The arena indexes of notes whose bodies link to the given
-    /// display title (folded). An unlinked title answers empty.
+    /// Definite backlinks to a uniquely resolved title. Missing and
+    /// ambiguous titles return an empty slice. Query by arena index
+    /// for both definite backlinks and candidate backlinks.
     pub fn backlinks_to(&self, display_title: &str) -> &[usize] {
-        self.backlinks
-            .get(&fold(display_title))
-            .map(|v| v.as_slice())
-            .unwrap_or(&[])
+        match self.targets.resolve(display_title) {
+            LinkTarget::Unique(target) => self.backlinks_for(target).definite,
+            _ => &[],
+        }
+    }
+
+    pub fn backlinks_for(&self, target: usize) -> Backlinks<'_> {
+        self.inbound
+            .get(target)
+            .map_or_else(Backlinks::default, |links| Backlinks {
+                definite: &links.definite,
+                candidates: &links.candidates,
+            })
+    }
+}
+
+fn record_source(sources: &mut Vec<usize>, source: usize) {
+    if sources.last() != Some(&source) {
+        sources.push(source);
     }
 }
 
@@ -195,18 +300,18 @@ impl crate::store::Store {
 
     /// Follow `{{transclusions}}` from a note and detect a cycle.
     /// `Some(cycle)` returns the walk including the repeated path;
-    /// `None` means the reachable graph is acyclic. Targets resolve by
-    /// folded display title first, then by file stem (extension
-    /// tolerance); an unresolvable target ends that branch.
+    /// `None` means the graph of uniquely resolved transclusions is
+    /// acyclic. Missing or ambiguous targets end their branch.
     pub fn transclusion_cycle_from(&self, path: &Path) -> Option<Vec<PathBuf>> {
         let start = self.find_by_path(path)?;
         let mut stack: Vec<PathBuf> = vec![start.path.clone()];
         let mut visited: Vec<PathBuf> = vec![start.path.clone()];
-        self.walk_transclusions(&mut stack, &mut visited)
+        self.walk_transclusions(&LinkTargets::build(self.notes()), &mut stack, &mut visited)
     }
 
     fn walk_transclusions(
         &self,
+        targets: &LinkTargets,
         stack: &mut Vec<PathBuf>,
         visited: &mut Vec<PathBuf>,
     ) -> Option<Vec<PathBuf>> {
@@ -216,44 +321,26 @@ impl crate::store::Store {
             // An unresolvable target ends ITS BRANCH only, never the
             // walk: a missing sibling must not hide a real cycle
             // behind it.
-            let Some(target_path) = self.resolve_target(&target) else {
+            let Some(target_note) = targets.transclusion_target(self.notes(), &target) else {
                 continue;
             };
-            if stack.contains(&target_path) {
+            let target_path = &target_note.path;
+            if stack.contains(target_path) {
                 // A cycle: the stack plus the repeated path.
                 let mut cycle = stack.clone();
-                cycle.push(target_path);
+                cycle.push(target_path.clone());
                 return Some(cycle);
             }
-            if visited.contains(&target_path) {
+            if visited.contains(target_path) {
                 // Already fully walked without a cycle.
                 continue;
             }
             visited.push(target_path.clone());
-            stack.push(target_path);
-            if let Some(cycle) = self.walk_transclusions(stack, visited) {
+            stack.push(target_path.clone());
+            if let Some(cycle) = self.walk_transclusions(targets, stack, visited) {
                 return Some(cycle);
             }
             stack.pop();
-        }
-        None
-    }
-
-    /// Resolve a transclusion/link target to a loaded note path:
-    /// folded display title first, then file stem.
-    fn resolve_target(&self, target: &str) -> Option<PathBuf> {
-        let folded = fold(target);
-        for note in self.notes() {
-            if fold(note.display_title()) == folded {
-                return Some(note.path.clone());
-            }
-        }
-        for note in self.notes() {
-            if let Some(stem) = note.path.file_stem()
-                && fold(&stem.to_string_lossy()) == folded
-            {
-                return Some(note.path.clone());
-            }
         }
         None
     }

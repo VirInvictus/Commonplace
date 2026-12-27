@@ -537,6 +537,22 @@ fn render_verb_outputs_html_through_comrak() {
 }
 
 #[test]
+fn render_keeps_ambiguous_transclusions_literal() {
+    let sandbox = Sandbox::new("render-ambiguous");
+    sandbox.write_note("A.md", "Root\n\n{{Cafe}} / {{Missing}} / {{Known}}");
+    sandbox.write_note("B.md", "Café\n\nfirst candidate");
+    sandbox.write_note("C.md", "CAFE\n\nsecond candidate");
+    sandbox.write_note("Known.md", "Known\n\nunique content");
+
+    let output = sandbox.command().args(["render", "Root"]).output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let html = String::from_utf8(output.stdout).unwrap();
+    assert!(html.contains("{{Cafe}} / {{Missing}}"), "{html}");
+    assert!(html.contains("unique content"), "{html}");
+    assert!(!html.contains("candidate"), "{html}");
+}
+
+#[test]
 fn scheme_routes_resolve_and_create() {
     let sandbox = seeded("scheme");
 
