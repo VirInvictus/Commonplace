@@ -519,117 +519,45 @@ timeline.rs INVALID_LIST_POSITION deselect).
 
 ## Phase 12: App: editor pane
 
-Goal: the plain-text editing core under the Markdown layer.
+Shipped in v0.7.0 (2026-12-27).
 
-Ports [NV]/[ALT]: per-note undo stacks (map §7 note 8); per-note
-scroll + caret restore (delta §1, 3.0.40 `LastNoteTopCharIndexKey`);
-word count with the 300KB blank-past-cap contract (delta §1 3.0.38);
-click-below-text lands at end (`ClickBelowText.h` map §1.4); external
-editor handoff [ALT→CP]: stage + watch replaces ODBEditor
-(map §7 note 9), `$EDITOR` plus a picker.
+- [x] GtkSourceView editor, Return-to-edit and typing-to-create wired to the search model.
+- [x] 350 ms guarded autosave, per-note undo and caret/scroll memory,
+      click-below behavior, word count with the 300 × 1024 character cap,
+      and external-editor round trip.
+- [x] Debounce and stale-write tests. README, spec, and patchnotes updated.
 
-DECISION: autosave on by default, debounced (250-500 ms), with
-Docket's `loading` guard discipline and explicit autosave() on
-programmatic edits [CP; upstream saves on quit/close, delta §1
-"auto-save not found": Docket itself ships synchronous
-per-keystroke writes, house §Q2, which does not scale to note-sized
-bodies; the debounce timer pattern is Viaduct's, with its
-handle-clearing gotcha]. This aligns with Syncthing safety
-(invariant 4). Ledger notes from crosswalk §9-12: per-note undo
-stacks have no house precedent (single-buffer apps), but upstream's
-undo behaviors are contracts to replicate: **undoing dirties the
-file** (NoteObject.m:1928-1931) and undo-group nesting during undo
-exists (NotationController.m:887-892). The modifier-hold popovers
-(option/control held 1.2 s pop word count/preview,
-AppController.m:3752-3789) are RECOMMENDED FOR DROP [CP]: GTK has no
-flagsChanged observer, the feature is undiscoverable, and the popups
-duplicate visible controls; recorded in the ledger at phase open.
-The encrypted-notes temp-file guarantee maps upstream's RAM-disk
-machinery to `$XDG_RUNTIME_DIR` (tmpfs) and only matters if Phase 22
-ever greenlights (crosswalk §11).
-
-Deliverables: GtkSourceView pane with markdown lang, autosave,
-undo, scroll memory, word count, external-editor round trip.
-Tests: editor-model tests headless; autosave debounce timing test.
-
-- [ ] GtkSourceView pane with markdown lang
-- [ ] autosave (DECISION answered) + debounce timing test
-- [ ] per-note undo + scroll/caret restore + word count (cap contract)
-- [ ] external-editor round trip ($EDITOR + picker)
-- [ ] docs carried: spec rows, patchnotes entry
+Phase-open re-diff: nvALT moved `69754e5..bceb771` (3.1.1).
+The editor defers watcher reloads during IME composition
+(`4eb0f7a`, `796c54d`). The modifier-hold word count and preview
+popovers were dropped in favor of visible controls.
 
 ## Phase 13: App: Markdown editing I: highlighting + tasks
 
-Ports [ALT] (delta §6, the UX contract): markdown syntax
-highlighting via GtkSourceView's engine with the **300KB cap
-contract**: plain past the cap, only edited lines re-colored below it
-(`MarkdownHighlight.h:6`, per-edit line ranges map §1.4); task lists:
-`- [ ]` toggle (opt-Cmd-T analog), click-in-bracket toggling,
-done-strikethrough honoring ` @done`, Return continuation with
-`[ ] `, empty-checkbox Return clears, checkbox-aware Tab, all
-suppressed inside fences (`TaskList.h` semantics, delta §6);
-==highlight==/CriticMarkup spans colored from the theme
-(delta §6 3.0.36). Styling-layer sizing from crosswalk §8: the
-upstream attribute surface is 13 attributes (foreground 56 sites,
-font 40, background 22, strikethrough 20, paragraph style 20, link
-15, underline 8); the AppKit-only pair is **faux bold/italic**
-(NSStrokeWidth -3.50 / NSObliqueness 0.20, no Pango analog): DECISION
-at phase open between a synthesized `pango::FontDescription` tag and
-dropping faux styles to plain+CSS class (the markdown-conversion path
-already converts them away, AppController_Markdown.m:205-210).
+Shipped in v0.7.0 (2026-12-27).
 
-Deliverables + tests: a highlight-model crate module (pure
-computation: ranges from buffer text) tested headless against the
-upstream contract table, thin sourceview wiring. Gate shape from
-house §Q2: no house repo does true per-edit-range incremental
-application; the honest baseline is the GtkSourceView language
-engine (stock `markdown.lang` first; a custom `.lang` is a proven,
-documented path if NV-specific contexts are needed) plus Quire-style
-signature-guarded tag passes for the spans GtkSourceView cannot
-express, with the 300KB cap enforced BEFORE the pass. The stock
-engine's ceiling for nvALT-style task/fence spans is the flagged
-prototype risk (crates §7).
-
-- [ ] highlight model (pure ranges-from-buffer module)
-- [ ] 300KB cap contract implemented + tested
-- [ ] task-list behavior set (toggle, click, continuation, fence suppression)
-- [ ] ==highlight==/CriticMarkup spans from theme
-- [ ] thin sourceview wiring
-- [ ] docs carried: spec rows, patchnotes entry
+- [x] GtkSourceView Markdown highlighting and themed highlight,
+      CriticMarkup, and done spans. The editor stays plain past
+      300 × 1024 characters and leaves unchanged tagged ranges alone.
+- [x] Task toggle by key and click, continuation, empty checkbox exit,
+      checkbox-aware Tab, and fence suppression. Headless transforms tested.
+- [x] Spec and patchnotes updated. AppKit faux font attributes were
+      dropped in favor of normal GTK font styles.
 
 ## Phase 14: App: Markdown editing II: lists, fences, pairs, reflinks
 
-Ports [ALT]: Return continuation for bullets/numbers/quotes/fences
-with nesting (`insertMarkdownStructureNewline`, delta §6); numbered
-renumbering debounced 0.05s, single undo group, skipped past 300KB
-(map §1.4 m:3594-3721); fence continuation + bounded-close rule that
-kills the long-note return-key hang (map §1.4 m:4985); Tab/Shift-Tab
-indent rules incl. 3.0.40's blank-line rule; list-marker cycling
-`-`→`*`→`+`→numbered→none (delta §6); auto-pairing with the backtick
-fence rules, pref-gated (delta §6 `NVAutoPair`); reference-link
-completion `[text][id]` + F6/F7 jumps (delta §6); paragraph move
-Ctrl-Cmd-Up/Down; expand/shrink selection by Markdown structure
-(delta §6). Keymap resolutions (contract §4C): paragraph-move binds
-BOTH Ctrl-Cmd-Up/Down [ALT primary] and Ctrl-Opt-Up/Down [ULTRA
-alias]; heading promote/demote adopts nvUltra's always-on
-Opt-Cmd-]/[ over nvALT's pref-gated Cmd-Shift-=/-; quote keys
-Cmd-Shift->/< ship ungated. Default keymap = the complete verified
-table in contract §1.
+Shipped in v0.7.0 (2026-12-27).
 
-Deliverables + tests: same pattern: pure buffer-transform functions
-with golden tables, then keybinding wiring. The full nvALT shortcut
-table lands as the default keymap (delta §1 3.0.7 batch).
-
-- [ ] buffer-transform functions (lists, fences, renumbering, markers)
-- [ ] auto-pairing + reference-link completion + F6/F7
-- [ ] paragraph move + expand/shrink selection
-- [ ] golden transform tables headless
-- [ ] default keymap = the nvALT shortcut table
-- [ ] Linux keymap derived from the Mac-notation tables (translation
-      rule in the header: ⌘→Ctrl, ⌥→Alt, ⌃⌘X→Ctrl+Alt+X) with the
-      collision pass (preview slot, paragraph-move convergence,
-      line-shift unbound) recorded in the ledger
-- [ ] docs carried: spec rows, patchnotes entry
+- [x] List and quote continuation, numbering and marker cycling,
+      bounded fence closing, indent/outdent, and auto-pairing.
+- [x] Reference-link and footnote commands, completion based on the
+      active buffer, paragraph movement, and structural selection.
+      The nvALT note-switch fix (`fe64e5d`) informs completion.
+- [x] Linux defaults for shipped editor commands, including F6/F7.
+      Ctrl+Alt+Up/Down moves blocks, Ctrl+Alt+brackets changes heading
+      level, and Ctrl+Shift+angle brackets changes quote depth.
+      Ctrl+Alt+P is reserved for preview and upstream line-shift
+      stays unbound. Headless goldens, spec, and patchnotes updated.
 
 ## Phase 15: App: preview pane
 
@@ -965,7 +893,7 @@ with v0.9.0, M3 is v1.0.0 itself.
 | v0.4.0 | 6-7 | render boundary + export core: comrak behind the core trait (the first sanctioned dependency, in a frontend crate), export verbs, round-trip proofs; the engine is feature-complete after this (shipped 2026-11-20) |
 | v0.5.0 | 8-9 | the CLI arc: verbs, `--json` shapes, exit codes, config, saved searches, completions; the first runnable artifact; **M1 fires here** (shipped 2026-11-20) |
 | v0.6.0 | 10-11 | the app rises: GTK4 window, live list over a watched folder, and the search-field state machine, the phase the project exists for (shipped 2026-11-20) |
-| v0.7.0 | 12-14 | the editor arc: pane with autosave/undo/scroll memory, markdown highlighting + task lists, lists/fences/pairs + the Linux keymap |
+| v0.7.0 | 12-14 | Editable pane, guarded autosave, and Markdown editing shortcuts (shipped 2026-12-27) |
 | v0.8.0 | 15-16 | live preview (WebKitGTK, slicing, themes) + collections |
 | v0.9.0 | 17-19 | tags UI/bookmarks/row editing, the URL scheme, preferences + theming; **M2 fires here** |
 | v0.10.0 | 20-21 | hardening (sync-safety, perf gates into CI) + importers |
@@ -995,16 +923,16 @@ cut, verbatim tag messages).
 | List widget: GtkListView + SingleSelection (house §Q3; no ColumnView anywhere in house) | 10 | decided (roadmap, house evidence) |
 | File watching: notify 8.x + debouncer-full in app crate, reconcile keys on path + re-stat | 10 | decided (2026-11-20, crates §2: notify 8.2.2, not the 9.0 rc; debouncer-full 0.7 merges Create+Rename atomic saves; v8's single pending From can mispair interleaved renames and the Phase 4 reconcile absorbs that, reconcile stays the truth) |
 | vir-gtk dependency shape: git dep on main, Cargo.lock pins the revision | 10 | decided (2026-11-20: vir-gtk is unpublished, its README pins this consumption model itself: "consumers track main while their Cargo.lock pins the exact revision"; upgrades are explicit cargo update -p vir-gtk events) |
-| Autosave: on, debounced 250-500 ms, Docket guard discipline | 12 | recommendation (house §Q2), confirm at phase |
+| Autosave: on, debounced 350 ms | 12 | Shipped in v0.7.0. Save against the editor snapshot and keep a draft when the file changes externally. |
 | Highlighting: sourceview engine + Quire-style guarded passes, cap enforced before pass | 13 | decided (roadmap, house evidence) |
 | Paragraph-move: bind Ctrl-Cmd (ALT) AND Ctrl-Opt (ULTRA alias); headings: nvUltra's ungated Opt-Cmd-]/[ | 14 | decided (contract §4C) |
-| Keyboard translation: mac ⌘→Ctrl, ⌥→Alt, ⌃⌘X→Ctrl+Alt+X; collision pass (preview → Ctrl+Alt+P; paragraph-move convergence; line-shift unbound) | 14 | recommendation (roadmap translation layers), confirm at phase |
+| Keyboard translation: mac ⌘→Ctrl, ⌥→Alt, ⌃⌘X→Ctrl+Alt+X; collision pass (preview → Ctrl+Alt+P; paragraph-move convergence; line-shift unbound) | 14 | Shipped for editor commands in v0.7.0. Preview binding reserved for Phase 15. |
 | Text-index units: `char`s in-engine (caps and slices in chars, not bytes or UTF-16 units); bytes only at disk/comrak boundaries | 1 | decided (Phase 1 confirms: the title cap and its space window count chars, `note::NoteTitle`) |
 | Event bus: the 13-name nvALT notification inventory becomes the typed Event enum (2 dead names dropped) | 11 | decided (crosswalk §4) |
 | Concurrent local writes: advisory directory locking for CLI append, atomic no-replace publication for create | 4, 8 | decided in v0.6.3 (#4). The folder stays free of lockfiles and external-writer convergence stays in Phase 20. |
 | Write coalescing: two independent handles; user edits cancel the write coalescer but never the fsync cadence | 4 | decided (crosswalk §10, upstream comment cited) |
 | Undo contracts: undo dirties the file; group nesting during undo; per-note stacks with stored closures | 12 | decided (crosswalk §9, upstream behavior) |
-| Modifier-hold popovers: DROP (GTK has no flagsChanged observer; undiscoverable; duplicates visible controls) | 12 | recommendation (crosswalk §12), confirm at phase |
+| Modifier-hold popovers | 12 | Dropped in v0.7.0. Word count has a visible display and a keyboard toggle. |
 | GlobalPrefs fan-out: typed setting-key subscriptions with excludingSender echo suppression | 19 | decided (crosswalk §7, upstream behavior) |
 | Preview baseline: Framework reload-with-anchor-restore; DOM replacement = unproven experiment | 15 | decided (house §Q1 + crates §6 scroll-API constraint) |
 | Preview math: MathJax vs KaTeX | 15 | open (no house evidence) |

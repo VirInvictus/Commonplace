@@ -126,6 +126,10 @@ impl FieldModel {
     /// first title-prefix match gets its remainder inserted and
     /// selected into the field (AC:1725-1741).
     pub fn set_view(&mut self, view: Vec<Row>) -> Vec<Action> {
+        let previous_path = self
+            .selected
+            .and_then(|position| self.view.get(position))
+            .map(|row| row.path.clone());
         self.view = view;
         let mut actions = Vec::new();
         if self.text.is_empty() {
@@ -157,7 +161,9 @@ impl FieldModel {
                     select: Some((typed_text_len(&self.typed_text, &self.text), remainder)),
                 });
             }
-            if self.selected != Some(position) {
+            if self.selected != Some(position)
+                || previous_path.as_deref() != Some(&self.view[position].path)
+            {
                 self.selected = Some(position);
                 actions.push(Action::SelectRow(Some(position)));
             }
@@ -478,6 +484,19 @@ fn typed_text_len(typed: &str, title: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_path_at_the_same_result_position_is_selected() {
+        let mut field = FieldModel::new(None);
+        for title in ["Alpha", "Beta"] {
+            field.on_text_changed(title);
+            let actions = field.set_view(vec![Row {
+                path: format!("/{title}.md"),
+                title: title.into(),
+            }]);
+            assert!(actions.contains(&Action::SelectRow(Some(0))));
+        }
+    }
 
     fn view() -> Vec<Row> {
         vec![

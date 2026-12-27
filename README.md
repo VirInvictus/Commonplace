@@ -22,8 +22,9 @@ filters, writes, tags, links, renders, and exports a notes folder
 headlessly (Phases 1-7), `commonplace-cli` drives all of it from the
 shell (Phases 8-9, v0.5.0; see the CLI section below), and the GTK4
 app runs: the two-pane shell, the live list over a watched folder,
-and the one-field search machine (Phases 10-11, v0.6.0). The editor,
-preview, and preferences phases are ahead (v0.7.0+).
+and the one-field search machine (Phases 10-11, v0.6.0). The GTK
+editor has autosave, per-note undo, and Markdown shortcuts
+(Phases 12-14, v0.7.0). Preview and collections are next.
 
 ## What it does
 
@@ -35,8 +36,8 @@ preview, and preferences phases are ahead (v0.7.0+).
 - A CLI (`commonplace-cli`) with a machine surface, because the engine
   is GUI-free and testable headless.
 - A GTK4 app (plain GTK4, no libadwaita) in the house Kanagawa Dragon
-  style, keyboard-first like the original: the shell runs today (the
-  editor and preview phases are next).
+  style, keyboard-first like the original. The editor writes directly
+  to plain-text notes.
 - Preview and export for Markdown/MultiMarkdown, in the nvALT/nvUltra
   tradition (export is in the engine and the CLI today; the preview
   pane ships with the app phases).
@@ -66,7 +67,24 @@ cargo test --workspace
 
 The engine crate is dependency-free and tests headless; the CLI crate
 carries exactly one dependency (comrak, the Markdown renderer); the
-app crate needs GTK 4 development libraries.
+app crate needs GTK 4 and GtkSourceView 5 development libraries.
+
+## Editing
+
+Press Return on a search result to edit it. Return on an unmatched
+title creates a note. Ctrl+L returns to search. Edits save after a
+short pause. If a file changed on disk, the editor keeps the draft
+and offers to save it as a copy.
+
+Use Ctrl+Z and Ctrl+Shift+Z for undo and redo. Undo history belongs to
+each note during the session. Use Ctrl+Alt+T or click the checkbox to
+toggle a task. Ctrl+Alt+L cycles list markers. F6 and F7 insert or jump
+between reference links and footnotes. Ctrl+Shift+K toggles the word
+count. Highlighting and word count pause past 300 × 1024 characters.
+
+Ctrl+Shift+E opens the note with `$EDITOR`. If it is unset, choose an
+editor executable. Commonplace reloads edits made by the external
+editor when the note is clean.
 
 ## CLI
 

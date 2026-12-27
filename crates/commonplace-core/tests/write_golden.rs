@@ -212,6 +212,27 @@ fn rename_refuses_a_source_edited_since_loading() {
 }
 
 #[test]
+fn editor_save_keeps_external_changes_even_after_reconcile() {
+    let folder = TempFolder::new("editor-guard");
+    let path = folder.write("Note.md", "Note\noriginal\n");
+    let mut store = load_folder(folder.path()).unwrap().store;
+    let snapshot = store.find_by_path(&path).unwrap().clone();
+    fs::write(&path, "Note\nexternal edit\n").unwrap();
+    store.reconcile(folder.path()).unwrap();
+    assert!(
+        store
+            .save_note_if_unchanged(&snapshot, "Note\nlocal draft\n")
+            .is_err()
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"Note\nexternal edit\n");
+    let fresh = store.find_by_path(&path).unwrap().clone();
+    store
+        .save_note_if_unchanged(&fresh, "Note\nresolved edit\n")
+        .unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"Note\nresolved edit\n");
+}
+
+#[test]
 fn rename_skips_edited_backlinks_and_checks_new_title_competitors() {
     let folder = TempFolder::new("rename-stale-links");
     let target = folder.write("Old Alias.md", "Old\nfirst note");

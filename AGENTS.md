@@ -13,8 +13,8 @@ plain-text notes. Rust, three-crate workspace, GPL-3.0.
 Status: the engine, the CLI, and the app shell are complete (roadmap
 Phases 1-11, tested and benchmarked; v0.4.0 shipped the render
 boundary and export core, v0.5.0 the CLI arc and M1, v0.6.0 the app
-shell and the search-field state machine); the editor and preview
-arcs are ahead (Phases 12+). The
+shell and the search-field state machine). v0.7.0 ships the editor
+arc (Phases 12-14). Preview and collections are next. The
 contract lives in `spec.md`; the phase plan in `roadmap.md`. Read
 both before any code change.
 
@@ -25,7 +25,7 @@ both before any code change.
   contract; it must test headless. Adding a dependency here is a spec
   change: ask first.
 - `crates/commonplace/`: the GTK4 app (plain GTK4, no libadwaita; styled
-  by `vir-gtk` once the app shell phase lands). Kanagawa Dragon.
+  by `vir-gtk`). The editor uses GtkSourceView 5. Kanagawa Dragon.
 - `crates/commonplace-cli/`: the scriptable half. Arg parsing is stdlib
   until a CLI-phase decision says otherwise.
 - `research/`: committed research notes (source maps, parity surveys,

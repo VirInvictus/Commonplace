@@ -212,7 +212,9 @@ impl Store {
         // Referrer updates are best effort. In particular, an edit
         // made outside this store takes precedence over a link rewrite.
         for (path, body) in inbound {
-            let _ = self.save_note_inner(&path, &body, true);
+            if let Some(note) = self.find_by_path(&path).cloned() {
+                let _ = self.save_note_if_unchanged(&note, &body);
+            }
         }
         Ok(renamed)
     }
@@ -298,14 +300,25 @@ impl Store {
     /// that also re-tag or re-link must re-run their indexes; a
     /// structural consumer (the Phase 3 filter state) must be reset.
     pub fn save_note(&mut self, path: &Path, new_body: &str) -> Result<Note, WriteError> {
-        self.save_note_inner(path, new_body, false)
+        self.save_note_inner(path, new_body, None)
+    }
+
+    /// Save against the note the editor loaded, even if the store has
+    /// since reconciled. A changed or missing file leaves the draft
+    /// in the caller's hands.
+    pub fn save_note_if_unchanged(
+        &mut self,
+        original: &Note,
+        new_body: &str,
+    ) -> Result<Note, WriteError> {
+        self.save_note_inner(&original.path, new_body, Some(original))
     }
 
     fn save_note_inner(
         &mut self,
         path: &Path,
         new_body: &str,
-        check_snapshot: bool,
+        original: Option<&Note>,
     ) -> Result<Note, WriteError> {
         let index = match self.index_of(path) {
             Some(index) => index,
@@ -318,8 +331,8 @@ impl Store {
         let dir = path.parent().unwrap_or(Path::new("."));
         let write = || {
             let staged = StagedNote::new(dir, new_body.as_bytes())?;
-            if check_snapshot {
-                check_rename_snapshot(&self.notes[index])?;
+            if let Some(original) = original {
+                check_note_snapshot(original)?;
             }
             fs::rename(&staged.path, path)
         };
@@ -353,7 +366,7 @@ fn update_note_body(note: &mut Note, body: &str) {
     note.folded_title = fold(note.display_title()).into_boxed_str();
 }
 
-fn check_rename_snapshot(note: &Note) -> io::Result<()> {
+fn check_note_snapshot(note: &Note) -> io::Result<()> {
     let bytes = fs::read(&note.path)?;
     let metadata = fs::metadata(&note.path)?;
     let unchanged = metadata.len() == note.size
@@ -380,7 +393,7 @@ fn write_renamed_note(original: &Note, renamed: &Note) -> Result<(), WriteError>
     let folder = renamed.path.parent().unwrap_or(Path::new("."));
     let staged = StagedNote::new(folder, body).map_err(destination_error)?;
     let source_entry = original.path.symlink_metadata().map_err(source_error)?;
-    check_rename_snapshot(original).map_err(source_error)?;
+    check_note_snapshot(original).map_err(source_error)?;
     if original.path == renamed.path {
         return fs::rename(&staged.path, &renamed.path).map_err(destination_error);
     }
@@ -390,7 +403,7 @@ fn write_renamed_note(original: &Note, renamed: &Note) -> Result<(), WriteError>
     let staged_entry = staged.path.symlink_metadata().map_err(destination_error)?;
     publish_new_note(&staged.path, &renamed.path).map_err(destination_error)?;
     let remove_source = || {
-        check_rename_snapshot(original)?;
+        check_note_snapshot(original)?;
         if !same_file(&source_entry, &original.path.symlink_metadata()?) {
             return Err(io::Error::other("rename source was replaced"));
         }

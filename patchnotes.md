@@ -2,6 +2,17 @@
 
 Newest first.
 
+## v0.7.0 (2026-12-27): Edit notes with autosave and Markdown shortcuts
+
+- Edit directly in the GTK pane. Notes autosave against the file
+  snapshot the editor loaded, with recovery as a copy when the disk
+  changed. Each note keeps its own undo history, caret, and scroll position.
+- Open a note in an external editor and see clean on-disk edits reload.
+  Watcher updates wait for input-method composition to finish.
+- Add Markdown highlighting, task toggles, list and fence editing,
+  reference links and footnotes, paragraph movement, and keyboard defaults.
+  Highlighting and word count pause past 300 × 1024 characters.
+
 ## v0.6.4 (2026-12-27): Preserve ambiguous note links
 
 - Keep ambiguous transclusions literal in `render` and HTML export.

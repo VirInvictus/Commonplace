@@ -128,16 +128,16 @@ number from `roadmap.md`.
 | 25 | `[[wiki links]]` + rename rewriting | ALT, ULTRA, CP | 5, 14 | ultra advanced-features; upstream's `updateLinksToNote:` hook is an empty stub (contract §3B: rename never rewrote links in NV or nvALT), so rewriting on rename is Commonplace's improvement [CP, decided] |
 | 26 | `{{transclusion}}` | ULTRA | 5, 15 | ultra advanced-features; expanded pre-render [CP] |
 | 27 | Derived backlink index | CP | 5 | brief §2 gap |
-| 28 | Markdown editor highlighting with 300KB cap | ALT | 13 | delta §6 (`MarkdownHighlight.h:6`) |
+| 28 | Markdown editor highlighting with a 300 × 1024 character cap | ALT | 13 | delta §6 (`MarkdownHighlight.h:6`). GtkSourceView colors Markdown. Commonplace applies changed CriticMarkup, highlight, and done ranges. |
 | 29 | Task lists (`- [ ]` full behavior set) | ALT | 13 | delta §6 (`TaskList.h`) |
 | 30 | List continuation + 0.05s renumbering + marker cycling | ALT | 14 | delta §6; map §1.4 |
 | 31 | Fence continuation + bounded-close (return-hang fix) | ALT | 14 | map §1.4 (m:4985) |
 | 32 | Auto-pairing with backtick fence rules | ALT | 14 | delta §6 (`NVAutoPair`) |
 | 33 | Reference-link completion, F6/F7 | ALT | 14 | delta §6 |
 | 34 | Paragraph move + expand/shrink selection | ALT | 14 | delta §6 (3.0.7 batch) |
-| 35 | Per-note undo stacks | NV | 12 | map §7 note 8 |
-| 36 | Per-note scroll/caret restore | ALT | 12 | delta §1 (3.0.40) |
-| 37 | Word count, blank past 300KB | ALT | 12 | delta §1 (3.0.38) |
+| 35 | Per-note undo stacks | NV | 12 | map §7 note 8. Each visited note has its own undo buffer during a session. Undo and redo schedule autosave. |
+| 36 | Per-note scroll/caret restore | ALT | 12 | delta §1 (3.0.40). Positions persist in the app config when the window closes. |
+| 37 | Word count, blank past 300 × 1024 characters | ALT | 12 | delta §1 (3.0.38). Ctrl+Shift+K toggles the count. |
 | 38 | Live preview, debounce 0.05s/0.6s | ALT | 15 | map §5 (`PreviewSlice.h`) |
 | 39 | Preview slicing >300KB (±64KB caret window) | ALT | 15 | map §5 |
 | 40 | In-place content swap + scroll-to-edit | ALT | 15 | map §5 (m:650-666, `PreviewSync`) |
@@ -174,6 +174,16 @@ number from `roadmap.md`.
 | 71 | The app shell: two-pane vertical layout, GtkListView list, sort picker, empty state | NV, ALT, CP | 10 | the NV layout (search field above the results list, editor right, map §1.2) on the house list shape (row 17's Phase 10 DECISION, house §Q3): `GtkListView` + `SingleSelection` (autoselect off, can-unselect on) over a `gio::ListStore` of `glib::wrapper!` domain GObjects, rows via `SignalListItemFactory` with the bind-time recycling discipline (stale classes wiped, notify handlers disconnected in unbind); the preview body is hard-capped at 400 chars before Pango (Viaduct's load-bearing row rule); the sort picker carries Title/Date Modified/Date Created with the labels column deliberately absent until Phase 17 (Phase 5 note), and an empty state pages the list when the folder (not a query) has no notes [CP shape] |
 | 72 | File watching: notify 8.x + debouncer-full in the app crate; the reconcile pass stays the truth | ALT, CP | 10 | DECISION (crates §2, confirmed 2026-11-20): `notify` 8.2.2 + `notify-debouncer-full` 0.7, app-crate-only (the engine keeps zero dependencies); atomic saves arrive as Create+Rename pairs which the debouncer merges, and v8's single pending From can mispair interleaved rename batches, so every debounce tick re-runs the Phase 4 reconcile (row 63: path + re-stat keying) and the events only decide WHEN to reconcile, never WHAT changed; upstream's FSEvents stream maps here (map §1.1, translation layer 4) |
 | 73 | The search-field state machine: contract §1J ported as a headless, action-driven model | NV, ALT | 11 | the DualField/AppController behaviors 1:1 (map §3, contract §1J): per-keystroke refilter with the completion remainder inserted and selected (AC:1725-1741: typing a title prefix selects the match and the field shows the full title with the typed part + selected remainder), Return edits the selected note or creates one titled with the field text (AC:2121-2171), typing in an empty body creates (AC:2054-2057), Escape clears field + selection, refilters, refocuses the field (AC:1428-1453), Up/Down forward to the list with the field's text kept selected (AC:1465-1481), Cmd-Up/Down first/last row (AC:1501-1508), Tab eaten when empty, re-completes on unmatched-with-candidate, else focuses the body (AC:1483-1500), Ctrl-U deletes to line start (AC:1538-1548), the deselect (Esc, Cmd-D XIB 507) restores the typed search, the field keeps typed text when the selection changes (delta §1 3.0.39), the snapback stack pushes on find routes (AI:177-179), and launch restores the last search and last note from config keys `last_query`/`last_note` [CP; scroll restore is Phase 12's] (AC:2174-2190). The model is GTK-free and returns actions the shell applies (the Quire evaluator pattern), so the whole table tests headless; the empty query deselects and clears (invariant 2); typing while the list is focused forwards to the field (NTV:976-984, crosswalk §2 capture-controller forwarding) |
+
+### Editor writes
+
+The editor saves after 350 ms without edits and flushes on note
+switch, close, and external-editor launch. Each save checks the disk
+against the editor's own snapshot. A conflicting file or deletion
+keeps the draft available to save as a copy. Watcher echoes retain
+undo history. A clean open buffer may reload external edits once
+input-method composition ends. The external editor receives the note
+file directly, and the normal watcher reads its changes.
 
 ## 6. Machine surfaces
 
