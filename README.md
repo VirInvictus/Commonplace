@@ -18,9 +18,8 @@ forward on the Mac. Commonplace carries it to Linux.
 
 The app and the CLI both run. The app has
 the search field, a typeset editor, live preview, collections, tags,
-bookmarks, links from other programs, themes, and preferences. An
-importer for Simplenote archives and a packaged install are next, and
-then 1.0. `spec.md` holds the behavior contract and `roadmap.md` the
+bookmarks, links from other programs, importers, themes, and
+preferences. A packaged install is next, and then 1.0. `spec.md` holds the behavior contract and `roadmap.md` the
 plan.
 
 ## What it does
@@ -127,13 +126,36 @@ Ctrl+Shift and its number, or with `commonplace-cli search --saved`.
 Click a tag to list its notes, or Ctrl+click to add it to the search.
 A note created from a tag search gets that tag.
 
+## Bringing notes in
+
+**Import notes** in the menu (Ctrl+Shift+I) copies files into the
+folder. Dropping them on the list does the same.
+
+- **Simplenote**: the export `.zip`, or the `notes.json` inside it.
+  Text, tags, and dates are kept, Markdown notes become `.md`, and
+  pinned notes become bookmarks. Notes in Simplenote's trash stay
+  behind.
+- **Text and Markdown** files are copied as they are.
+- **HTML** files become Markdown.
+
+A note whose text is already in the folder is skipped, so importing the
+same archive twice is harmless.
+
+Ctrl+Shift+V pastes formatted text as Markdown, and Ctrl+V pastes the
+plain text. Drop a file on the page to link it: a note becomes a
+`[[link]]`, and a picture is copied beside the note and shown in the
+preview. To save a web page, see [Links from other
+programs](#links-from-other-programs).
+
 ## Preview and collections
 
 Ctrl+Alt+P toggles the live preview. Double-click a rendered block to
 scroll to its source. **Save as HTML** in the menu exports the whole note, including
 from the sliced preview of a large note, with its fonts inside the
 file. Ambiguous transclusions stay
-literal and list their candidate paths.
+literal and list their candidate paths. Pictures from the notes folder
+show in the preview and are kept inside saved HTML. Pictures on the
+web are not fetched.
 
 ![The editor and the live preview side by side in the light palette](data/screenshots/light.png)
 
@@ -216,7 +238,7 @@ commonplace-cli search "alpha beta"
 commonplace-cli search --saved 1                  # a config hotkey slot
 commonplace-cli list --sort title
 commonplace-cli open "alpha"                      # absolute path of the match
-commonplace-cli new "Fresh Note" --body "first line"
+commonplace-cli new "Fresh Note" --body "first line" --tags draft,desk
 commonplace-cli append "fresh" --text "more"
 commonplace-cli cat "alpha"
 commonplace-cli render "alpha"                    # Markdown -> HTML
@@ -239,10 +261,14 @@ content from `--stdin`. To pass a value that starts with `--`, use
 `--body=--json` or `--text=--json`. For a config value with a leading
 `--`, use `config --set KEY -- VALUE`.
 
-On Linux, overlapping CLI appends take turns within each notes
-folder. Concurrent creates that choose the same filename use
-distinct paths. Directory locking coordinates CLI processes on
-the same machine. External editors manage their own writes.
+The app and the CLI can write to the same folder at once. Saves take
+turns, a save never replaces text it has not seen, and an append that
+finds the note changed starts over on the new text. New notes that
+would get the same filename get different ones.
+
+If Syncthing sets aside a conflicting version of a note, it appears in
+the list marked *conflict*. Links go on meaning the original. Merge
+what you want to keep, then delete the copy.
 
 `render` and HTML export expand `{{Title}}` when a single note has
 that display title and no other note shares the name as a filename

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::Path;
+use std::time::Duration;
 
 use commonplace_core::fold::fold;
 use commonplace_core::links::{LinkTarget, LinkTargets, transclusions};
@@ -13,14 +14,23 @@ use comrak::{Options, markdown_to_html};
 
 use crate::markdown;
 
-pub const SMALL_PAUSE_MS: u64 = 50;
-pub const LARGE_PAUSE_MS: u64 = 600;
+const SMALL_PAUSE_MS: u64 = 50;
+const LARGE_PAUSE_MS: u64 = 600;
 const WINDOW: usize = 64 * 1024;
 const LOOKBACK: usize = 16 * 1024;
 
 pub struct Rendered {
     pub markup: String,
     pub source_lines: Vec<usize>,
+}
+
+/// How long typing rests before the preview follows.
+pub fn pause(characters: usize) -> Duration {
+    Duration::from_millis(if characters > markdown::NOTE_LIMIT {
+        LARGE_PAUSE_MS
+    } else {
+        SMALL_PAUSE_MS
+    })
 }
 
 fn char_to_byte(text: &str, offset: usize) -> usize {

@@ -2,6 +2,32 @@
 
 Newest first.
 
+## v0.12.0 (2026-12-28): Bring your notes in, and write from several places at once
+
+- Import a Simplenote export with **Import notes** (Ctrl+Shift+I) or by
+  dropping it on the list. Text, tags, and dates are kept, and pinned
+  notes become bookmarks. Text, Markdown, and HTML files come in the
+  same way, and importing twice adds nothing twice.
+- Paste formatted text as Markdown with Ctrl+Shift+V.
+- Drop a file on the page to link it. A picture is copied beside the
+  note.
+- Show pictures from the notes folder in the preview, and keep them
+  inside saved HTML. They used to be blocked.
+- Stop two programs that save the same note at the same moment from
+  losing one of the changes. A save now checks the text it replaced and
+  puts it back if someone else was first. `append` starts over on the
+  new text.
+- Keep a note's file permissions when saving. A private note became
+  readable by everyone on its first save.
+- Save through a symlink from the CLI instead of replacing it with a
+  copy.
+- Mark Syncthing's conflict copies in the list, and keep a copy from
+  breaking the `[[links]]` to its note.
+- Set tags with `--tags` in `commonplace-cli new` and `scheme make`.
+  `new` used to ignore them without saying so.
+- Test several writers at once, the size limits of large notes, and the
+  speed of a 10,000-note folder on every push.
+
 ## v0.11.0 (2026-12-28): Open notes from links and settle your preferences
 
 - Open, search, and create notes from `commonplace://` links.

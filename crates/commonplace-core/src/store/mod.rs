@@ -21,8 +21,8 @@
 mod write;
 
 pub use write::{
-    CoalesceFire, DEFAULT_EXTENSION, FILENAME_CAP_BYTES, ReconcileReport, RenamePreview,
-    TEMP_PREFIX, WriteCoalescer, WriteError, derive_filename,
+    CoalesceFire, DEFAULT_EXTENSION, FILENAME_CAP_BYTES, ImportReport, ImportedNote,
+    ReconcileReport, RenamePreview, TEMP_PREFIX, WriteCoalescer, WriteError, derive_filename,
 };
 
 use std::collections::HashMap;
@@ -209,6 +209,10 @@ impl Store {
     /// filter's folded bodies) knows when it is stale.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    pub fn options(&self) -> &CollectionOptions {
+        &self.options
     }
 
     /// The loaded notes, in the sorted stable (path-sorted) order.

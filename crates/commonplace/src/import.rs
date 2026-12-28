@@ -145,7 +145,7 @@ pub fn fetch(uri: &glib::Uri, done: impl FnOnce(Result<(String, String), String>
 }
 
 /// Bytes to text by the declared encoding, the page's own, or UTF-8.
-fn decode(bytes: &[u8], charset: Option<&str>) -> String {
+pub fn decode(bytes: &[u8], charset: Option<&str>) -> String {
     if let Ok(text) = std::str::from_utf8(bytes) {
         return text.trim_start_matches('\u{feff}').to_owned();
     }

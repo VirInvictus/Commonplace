@@ -362,7 +362,21 @@ fn new(env: &Env, invocation: &Invocation) -> VerbOutput {
         Ok(body) => body,
         Err(output) => return output,
     };
-    match ctx.store.create_note(&title, &body) {
+    let tags: Vec<String> = invocation
+        .flags
+        .tags
+        .iter()
+        .flat_map(|tags| tags.split(','))
+        .map(|tag| tag.trim().to_owned())
+        .filter(|tag| !tag.is_empty())
+        .collect();
+    let made = ctx.store.create_note(&title, &body).and_then(|note| {
+        if tags.is_empty() {
+            return Ok(note);
+        }
+        ctx.store.edit_tags(&note.path, &tags, &[])
+    });
+    match made {
         Ok(note) => path_success(
             invocation,
             &note.path,
@@ -390,44 +404,38 @@ fn append(env: &Env, invocation: &Invocation) -> VerbOutput {
         Ok(text) => text,
         Err(output) => return output,
     };
-    // Take input before locking so slow stdin cannot stall other writers.
-    // Hold the directory handle from before the scan through the save.
-    // Locking a note inode would lose coordination when save replaces it.
-    #[cfg(unix)]
-    let _directory = match std::fs::File::open(&folder).and_then(|directory| {
-        directory.lock()?;
-        Ok(directory)
-    }) {
-        Ok(directory) => directory,
-        Err(e) => {
-            return VerbOutput::trouble(vec![format!(
-                "append: cannot lock {}: {e}",
-                folder.display()
-            )]);
+    // Another writer may save between the read and the write. The save
+    // is refused then, and the append starts over on the new text.
+    let mut tries = 0;
+    loop {
+        let mut store = match load_folder(&folder) {
+            Ok(outcome) => outcome.store,
+            Err(e) => return VerbOutput::trouble(vec![format!("{e}")]),
+        };
+        let Some(index) = resolved(&store, &query) else {
+            return VerbOutput::trouble(vec![format!("no note matches `{query}`")]);
+        };
+        let seen = store.notes()[index].clone();
+        let mut body = seen.body.as_str().to_owned();
+        if !body.is_empty() && !body.ends_with('\n') {
+            body.push('\n');
         }
-    };
-    let mut store = match load_folder(&folder) {
-        Ok(outcome) => outcome.store,
-        Err(e) => return VerbOutput::trouble(vec![format!("{e}")]),
-    };
-    let Some(index) = resolved(&store, &query) else {
-        return VerbOutput::trouble(vec![format!("no note matches `{query}`")]);
-    };
-    let path = store.notes()[index].path.clone();
-    let existing = store.notes()[index].body.as_str().to_owned();
-    let mut body = existing;
-    if !body.is_empty() && !body.ends_with('\n') {
-        body.push('\n');
-    }
-    body.push_str(&text);
-    if !body.ends_with('\n') {
-        body.push('\n');
-    }
-    match store.save_note(&path, &body) {
-        Ok(_) => path_success(invocation, &path, None),
-        Err(e) => VerbOutput::trouble(vec![format!("append failed: {e}")]),
+        body.push_str(&text);
+        if !body.ends_with('\n') {
+            body.push('\n');
+        }
+        match store.save_note_if_unchanged(&seen, &body) {
+            Ok(_) => return path_success(invocation, &seen.path, None),
+            Err(_) if tries < APPEND_TRIES => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(u64::from(tries % 7)));
+            }
+            Err(e) => return VerbOutput::trouble(vec![format!("append failed: {e}")]),
+        }
     }
 }
+
+const APPEND_TRIES: u32 = 200;
 
 fn export(env: &Env, invocation: &Invocation) -> VerbOutput {
     let ctx = match context(env, invocation) {
@@ -743,9 +751,9 @@ fn scheme(env: &Env, invocation: &Invocation) -> VerbOutput {
                     json: None,
                 };
             };
-            if invocation.flags.html.is_some() || invocation.flags.url.is_some() || invocation.flags.tags.is_some() {
+            if invocation.flags.html.is_some() || invocation.flags.url.is_some() {
                 return VerbOutput::trouble(vec![
-                    "scheme make: --html/--url/--tags land with the import phase (roadmap Phase 21); only --txt is functional".to_owned(),
+                    "scheme make: the app converts pages. Run: commonplace 'commonplace://make?url=ADDRESS'".to_owned(),
                 ]);
             }
             let mut inv = invocation.clone();
@@ -754,7 +762,7 @@ fn scheme(env: &Env, invocation: &Invocation) -> VerbOutput {
             new(env, &inv)
         }
         "markdownify" => VerbOutput::trouble(vec![
-            "scheme markdownify: the HTML-to-Markdown converter lands with the import phase (roadmap Phase 21)".to_owned(),
+            "scheme markdownify: the app converts pages. Run: commonplace 'commonplace://markdownify?url=ADDRESS'".to_owned(),
         ]),
         other => VerbOutput {
             exit: Exit::Usage,

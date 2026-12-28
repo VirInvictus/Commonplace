@@ -251,6 +251,122 @@ fn rename_skips_edited_backlinks_and_checks_new_title_competitors() {
     assert_eq!(fs::read(competitor).unwrap(), b"Old\nnew title candidate");
 }
 
+#[test]
+fn imported_notes_keep_their_text_dates_and_kind() {
+    use commonplace_core::store::ImportedNote;
+    let folder = TempFolder::new("import");
+    folder.write("Garden.md", "Garden\nmine\n");
+    let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_479_511_730);
+    let note = |text: &str, extension: &str| ImportedNote {
+        text: text.into(),
+        extension: Some(extension.into()),
+        modified: Some(then),
+        ..ImportedNote::default()
+    };
+    let incoming = vec![
+        note("Garden\ntheirs", "txt"),
+        note("Garden\nmine\n", "md"),
+        note("tags: a, b\n\n# One/Two\nx", "exe"),
+        ImportedNote {
+            name: Some("kept name".into()),
+            ..note("Another title\n", "txt")
+        },
+    ];
+    let mut store = load_folder(folder.path()).unwrap().store;
+    let report = store.import_notes(incoming.clone());
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!(report.held, 1);
+    let names: Vec<_> = report
+        .added
+        .iter()
+        .map(|path| path.file_name().unwrap().to_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Garden.1.txt", "One-Two.md", "kept name.txt"]);
+    assert_eq!(fs::read(&report.added[0]).unwrap(), b"Garden\ntheirs");
+    assert_eq!(
+        fs::metadata(&report.added[1]).unwrap().modified().unwrap(),
+        then
+    );
+    // The store holds what a fresh look at the folder finds, and a
+    // second import adds nothing.
+    assert_eq!(
+        store.notes(),
+        load_folder(folder.path()).unwrap().store.notes()
+    );
+    let again = store.import_notes(incoming);
+    assert_eq!((again.added.len(), again.held), (0, 4));
+}
+
+/// Writers that each reload and retry never lose a line that a save
+/// reported as written, however closely they collide (invariant 4).
+#[test]
+fn guarded_saves_never_overwrite_each_other() {
+    const WRITERS: usize = 4;
+    const LINES: usize = 60;
+    let folder = TempFolder::new("contention");
+    let path = folder.write("Log.md", "Log\n");
+    std::thread::scope(|scope| {
+        for writer in 0..WRITERS {
+            let (folder, path) = (folder.path(), &path);
+            scope.spawn(move || {
+                let mut store = load_folder(folder).unwrap().store;
+                for line in 0..LINES {
+                    loop {
+                        let seen = store.find_by_path(path).unwrap().clone();
+                        let body = format!("{}w{writer} l{line}\n", seen.body.as_str());
+                        if store.save_note_if_unchanged(&seen, &body).is_ok() {
+                            break;
+                        }
+                        store.reconcile(folder).unwrap();
+                    }
+                }
+            });
+        }
+    });
+    let text = fs::read_to_string(&path).unwrap();
+    for writer in 0..WRITERS {
+        for line in 0..LINES {
+            let wanted = format!("w{writer} l{line}");
+            assert_eq!(text.lines().filter(|l| *l == wanted).count(), 1, "{wanted}");
+        }
+    }
+    let names: Vec<_> = fs::read_dir(folder.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["Log.md"], "nothing else is left behind");
+}
+
+#[cfg(unix)]
+#[test]
+fn saves_keep_permissions_and_write_through_links() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let folder = TempFolder::new("modes");
+    let elsewhere = TempFolder::new("modes-target");
+    let private = folder.write("Private.md", "Private\n");
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o600)).unwrap();
+    let real = elsewhere.write("Real.md", "Real\n");
+    let link = folder.path().join("Linked.md");
+    symlink(&real, &link).unwrap();
+    let mut store = load_folder(folder.path()).unwrap().store;
+
+    let seen = store.find_by_path(&private).unwrap().clone();
+    store
+        .save_note_if_unchanged(&seen, "Private\nmore\n")
+        .unwrap();
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&private), 0o600);
+    store.rename_note(&private, "Secret").unwrap();
+    assert_eq!(mode(&folder.path().join("Secret.md")), 0o600);
+
+    let seen = store.find_by_path(&link).unwrap().clone();
+    store.save_note_if_unchanged(&seen, "Real\nmore\n").unwrap();
+    store.save_note(&link, "Real\nmore still\n").unwrap();
+    assert!(link.symlink_metadata().unwrap().is_symlink());
+    assert_eq!(fs::read(&real).unwrap(), b"Real\nmore still\n");
+    assert_eq!(fs::read_dir(elsewhere.path()).unwrap().count(), 1);
+}
+
 /// Row 61: conflict files are ordinary notes, and a create colliding
 /// with one takes the row-4 suffix rather than disturbing it.
 #[test]

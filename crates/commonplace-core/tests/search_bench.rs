@@ -23,6 +23,8 @@ use commonplace_core::store::load_folder;
 /// `--release`; a debug build gets a wide sanity gate so an accidental
 /// debug run fails loudly for the right reason.
 const RELEASE_KEYSTROKE_BUDGET: Duration = Duration::from_millis(50);
+/// Opening a folder of 10,000 notes, on a shared CI machine.
+const LOAD_BUDGET: Duration = Duration::from_secs(2);
 const DEBUG_KEYSTROKE_BUDGET: Duration = Duration::from_millis(500);
 
 /// A scratch notes folder under the OS temp dir, removed on drop.
@@ -60,7 +62,7 @@ impl Drop for TempFolder {
 }
 
 #[test]
-#[ignore = "opt-in 10k filter benchmark"]
+#[ignore = "10k notes; CI runs it in release"]
 fn filter_10k_notes_per_keystroke_latency_gate() {
     let folder = TempFolder::new("filter10k");
     for i in 0..10_000 {
@@ -77,7 +79,11 @@ fn filter_10k_notes_per_keystroke_latency_gate() {
 
     let load_start = Instant::now();
     let outcome = load_folder(folder.path()).unwrap();
-    println!("cold load: {:?}", load_start.elapsed());
+    let loaded = load_start.elapsed();
+    println!("cold load: {loaded:?}");
+    if !cfg!(debug_assertions) {
+        assert!(loaded <= LOAD_BUDGET, "loading took {loaded:?}");
+    }
     assert_eq!(outcome.store.len(), 10_000);
     let notes = outcome.store.notes();
 

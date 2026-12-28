@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
+use commonplace_core::note::is_conflict_copy;
 use gtk4::glib;
 use gtk4::pango;
 use gtk4::prelude::*;
@@ -326,9 +327,12 @@ fn show_text(row: &gtk4::Box, shown: bool) {
 }
 
 fn title_markup(record: &Record) -> String {
-    let title = glib::markup_escape_text(&record.title);
+    let mut title = glib::markup_escape_text(&record.title).to_string();
+    if is_conflict_copy(&record.path) {
+        title.push_str("<span weight=\"normal\" alpha=\"65%\"><i>  conflict</i></span>");
+    }
     if record.folder.is_empty() {
-        title.into()
+        title
     } else {
         let folder = glib::markup_escape_text(&record.folder);
         format!("<span weight=\"normal\" alpha=\"65%\"><i>{folder}/</i></span> {title}")

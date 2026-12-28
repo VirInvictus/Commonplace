@@ -385,28 +385,8 @@ impl Store {
         let (directory, title) = self.creation_target(title)?;
         let mut stems = self.taken_stems(&directory, None);
         let content = format!("{title}\n{body}");
-        let staged =
-            StagedNote::new(&directory, content.as_bytes()).map_err(|source| WriteError::Io {
-                path: directory.clone(),
-                source,
-            })?;
-        let path = loop {
-            let filename = derive_filename(title, self.options.default_extension(), |candidate| {
-                stems.contains(&candidate.to_lowercase())
-            });
-            let path = directory.join(&filename);
-            match publish_new_note(&staged.path, &path) {
-                Ok(()) => break path,
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                    // Remember collisions even if the other entry vanishes
-                    // before the next attempt.
-                    let stem = path.file_stem().expect("derived filename has a stem");
-                    stems.push(stem.to_string_lossy().to_lowercase());
-                }
-                Err(source) => return Err(WriteError::Io { path, source }),
-            }
-        };
-        drop(staged);
+        let extension = self.options.default_extension();
+        let path = write_new_note(&directory, title, extension, &content, None, &mut stems)?;
 
         let note = build_note(
             path.clone(),
@@ -415,6 +395,59 @@ impl Store {
         self.notes.push(note.clone());
         self.reindex();
         Ok(note)
+    }
+
+    /// Bring in notes written elsewhere, their text as it is. A note
+    /// whose text the folder already holds is left out, so importing
+    /// twice adds nothing. One failure does not stop the rest.
+    pub fn import_notes(&mut self, notes: Vec<ImportedNote>) -> ImportReport {
+        let mut report = ImportReport::default();
+        let directory = self.folder.clone();
+        let mut stems = self.taken_stems(&directory, None);
+        let mut held: std::collections::HashSet<String> = self
+            .notes
+            .iter()
+            .map(|note| note.body.as_str().to_owned())
+            .collect();
+        for incoming in notes {
+            let text = NoteBody::of(&incoming.text);
+            if held.contains(text.as_str()) {
+                report.held += 1;
+                continue;
+            }
+            let title = incoming.name.unwrap_or_else(|| {
+                let mut note = build_note(PathBuf::new(), &text);
+                update_note_body(&mut note, text.as_str());
+                note.display_title().to_owned()
+            });
+            let extension = incoming
+                .extension
+                .filter(|extension| self.options.admits(std::ffi::OsStr::new(extension)))
+                .unwrap_or_else(|| self.options.default_extension().to_owned());
+            let written = write_new_note(
+                &directory,
+                &title,
+                &extension,
+                text.as_str(),
+                incoming.modified,
+                &mut stems,
+            );
+            match written {
+                Ok(path) => {
+                    if let Some(stem) = path.file_stem() {
+                        stems.push(stem.to_string_lossy().to_lowercase());
+                    }
+                    held.insert(text.as_str().to_owned());
+                    let mut note = build_note(path.clone(), &text);
+                    update_note_body(&mut note, text.as_str());
+                    self.notes.push(note);
+                    report.added.push(path);
+                }
+                Err(error) => report.failed.push(error),
+            }
+        }
+        self.reindex();
+        report
     }
 
     fn check_collection_parent(&self, path: &Path) -> io::Result<()> {
@@ -529,15 +562,19 @@ impl Store {
                 });
             }
         };
-        let dir = path.parent().unwrap_or(Path::new("."));
         let write = || {
             self.check_collection_parent(path)?;
+            // A linked note is saved where it lives.
+            let target = fs::canonicalize(path)?;
+            let dir = target.parent().unwrap_or(Path::new("."));
             let staged = StagedNote::new(dir, new_body.as_bytes())?;
+            staged.keep_mode(&target)?;
+            let _turn = take_turn(dir);
             self.check_collection_parent(path)?;
-            if let Some(original) = original {
-                check_note_snapshot(original)?;
+            match original {
+                Some(original) => replace_note(&staged.path, &target, original),
+                None => fs::rename(&staged.path, &target),
             }
-            fs::rename(&staged.path, path)
         };
         write().map_err(|source| WriteError::Io {
             path: path.to_owned(),
@@ -570,9 +607,99 @@ fn update_note_body(note: &mut Note, body: &str) {
     note.folded_title = fold(note.display_title()).into_boxed_str();
 }
 
+/// Take turns with other Commonplace saves in this folder, through an
+/// advisory lock on the directory itself, so there is no lock file. A
+/// filesystem without locks, or a holder that will not let go, does
+/// not stop a save: the snapshot check still stands.
+fn take_turn(folder: &Path) -> Option<fs::File> {
+    let folder = fs::File::open(folder).ok()?;
+    let started = std::time::Instant::now();
+    loop {
+        match folder.try_lock() {
+            Ok(()) => return Some(folder),
+            Err(fs::TryLockError::WouldBlock) if started.elapsed() < TURN_WAIT => {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
+const TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Write a file for a note that does not exist yet, under a name no
+/// other entry has.
+fn write_new_note(
+    directory: &Path,
+    title: &str,
+    extension: &str,
+    content: &str,
+    modified: Option<SystemTime>,
+    stems: &mut Vec<String>,
+) -> Result<PathBuf, WriteError> {
+    let staging_error = |source| WriteError::Io {
+        path: directory.to_owned(),
+        source,
+    };
+    let staged = StagedNote::new(directory, content.as_bytes()).map_err(staging_error)?;
+    if let Some(modified) = modified {
+        fs::File::options()
+            .write(true)
+            .open(&staged.path)
+            .and_then(|file| file.set_modified(modified))
+            .map_err(staging_error)?;
+    }
+    loop {
+        let filename = derive_filename(title, extension, |candidate| {
+            stems.contains(&candidate.to_lowercase())
+        });
+        let path = directory.join(&filename);
+        match publish_new_note(&staged.path, &path) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                // Remember collisions even if the other entry vanishes
+                // before the next attempt.
+                let stem = path.file_stem().expect("derived filename has a stem");
+                stems.push(stem.to_string_lossy().to_lowercase());
+            }
+            Err(source) => return Err(WriteError::Io { path, source }),
+        }
+    }
+}
+
+/// Put the staged file in the note's place, unless the note changed
+/// since `original` was read. The two swap in one step, so the file
+/// that was replaced can be looked at after the fact: a writer that got
+/// in between the check and the swap is put back.
+fn replace_note(staged: &Path, target: &Path, original: &Note) -> io::Result<()> {
+    check_snapshot_at(target, original)?;
+    match rename_with(staged, target, RENAME_EXCHANGE) {
+        Ok(()) => {}
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
+            ) =>
+        {
+            return fs::rename(staged, target);
+        }
+        Err(error) => return Err(error),
+    }
+    if let Err(changed) = check_snapshot_at(staged, original) {
+        rename_with(staged, target, RENAME_EXCHANGE)?;
+        return Err(changed);
+    }
+    Ok(())
+}
+
 fn check_note_snapshot(note: &Note) -> io::Result<()> {
-    let bytes = fs::read(&note.path)?;
-    let metadata = fs::metadata(&note.path)?;
+    check_snapshot_at(&note.path, note)
+}
+
+/// Whether the file at `path` is still the one `note` was read from.
+fn check_snapshot_at(path: &Path, note: &Note) -> io::Result<()> {
+    let bytes = fs::read(path)?;
+    let metadata = fs::metadata(path)?;
     let unchanged = metadata.len() == note.size
         && metadata.modified().unwrap_or(note.mtime) == note.mtime
         && metadata.created().unwrap_or(note.created) == note.created
@@ -596,10 +723,12 @@ fn write_renamed_note(original: &Note, renamed: &Note) -> Result<(), WriteError>
     let body = renamed.body.as_str().as_bytes();
     let folder = renamed.path.parent().unwrap_or(Path::new("."));
     let staged = StagedNote::new(folder, body).map_err(destination_error)?;
+    staged.keep_mode(&original.path).map_err(source_error)?;
+    let _turn = take_turn(folder);
     let source_entry = original.path.symlink_metadata().map_err(source_error)?;
     check_note_snapshot(original).map_err(source_error)?;
     if original.path == renamed.path {
-        return fs::rename(&staged.path, &renamed.path).map_err(destination_error);
+        return replace_note(&staged.path, &renamed.path, original).map_err(destination_error);
     }
 
     // Publish complete bytes without replacing another file. Keep
@@ -751,6 +880,12 @@ impl StagedNote {
         written?;
         Ok(staged)
     }
+
+    /// Take over the permissions of the note this will replace.
+    fn keep_mode(&self, note: &Path) -> io::Result<()> {
+        let permissions = fs::metadata(note)?.permissions();
+        fs::set_permissions(&self.path, permissions)
+    }
 }
 
 impl Drop for StagedNote {
@@ -759,15 +894,15 @@ impl Drop for StagedNote {
     }
 }
 
-/// Linux's no-replace rename also works on filesystems like FAT,
-/// where hard-link publication alone would reject note creation.
+const RENAME_NOREPLACE: u32 = 1;
+const RENAME_EXCHANGE: u32 = 2;
+
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn publish_new_note(temp: &Path, path: &Path) -> io::Result<()> {
+fn rename_with(from: &Path, to: &Path, flags: u32) -> io::Result<()> {
     use std::ffi::{CString, c_char, c_int, c_uint};
     use std::os::unix::ffi::OsStrExt;
 
     const AT_FDCWD: c_int = -100;
-    const RENAME_NOREPLACE: c_uint = 1;
 
     unsafe extern "C" {
         fn renameat2(
@@ -779,35 +914,37 @@ fn publish_new_note(temp: &Path, path: &Path) -> io::Result<()> {
         ) -> c_int;
     }
 
-    let old = CString::new(temp.as_os_str().as_bytes())?;
-    let new = CString::new(path.as_os_str().as_bytes())?;
+    let old = CString::new(from.as_os_str().as_bytes())?;
+    let new = CString::new(to.as_os_str().as_bytes())?;
     // SAFETY: Both pointers are valid, NUL-terminated pathnames for
     // the duration of the call. AT_FDCWD permits relative paths.
-    let result = unsafe {
-        renameat2(
-            AT_FDCWD,
-            old.as_ptr(),
-            AT_FDCWD,
-            new.as_ptr(),
-            RENAME_NOREPLACE,
-        )
-    };
+    let result = unsafe { renameat2(AT_FDCWD, old.as_ptr(), AT_FDCWD, new.as_ptr(), flags) };
     if result == 0 {
-        return Ok(());
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
     }
-    let error = io::Error::last_os_error();
-    if matches!(
-        error.kind(),
-        io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
-    ) {
-        return fs::hard_link(temp, path);
-    }
-    Err(error)
 }
 
 #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn rename_with(_: &Path, _: &Path, _: u32) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// Linux's no-replace rename also works on filesystems like FAT,
+/// where hard-link publication alone would reject note creation.
 fn publish_new_note(temp: &Path, path: &Path) -> io::Result<()> {
-    fs::hard_link(temp, path)
+    match rename_with(temp, path, RENAME_NOREPLACE) {
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
+            ) =>
+        {
+            fs::hard_link(temp, path)
+        }
+        result => result,
+    }
 }
 
 /// Build an in-memory `Note` from a file on disk: the shared tail of
@@ -826,6 +963,25 @@ fn build_note(path: PathBuf, body: &NoteBody) -> Note {
         mtime: meta.as_ref().and_then(|m| m.modified().ok()).unwrap_or(now),
         size: meta.as_ref().map(|m| m.len()).unwrap_or(0),
     }
+}
+
+/// A note from outside the folder, for [`Store::import_notes`].
+#[derive(Debug, Default, Clone)]
+pub struct ImportedNote {
+    pub text: String,
+    /// The file name to take. The title gives one otherwise.
+    pub name: Option<String>,
+    /// Used if the folder admits it.
+    pub extension: Option<String>,
+    pub modified: Option<SystemTime>,
+}
+
+#[derive(Debug, Default)]
+pub struct ImportReport {
+    pub added: Vec<PathBuf>,
+    /// Notes whose text the folder already had.
+    pub held: usize,
+    pub failed: Vec<WriteError>,
 }
 
 /// What one reconciliation pass changed (row 63). Paths are the

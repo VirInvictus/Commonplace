@@ -585,15 +585,35 @@ fn scheme_routes_resolve_and_create() {
     assert_eq!(exit, Exit::Ok);
     assert!(PathBuf::from(stdout.trim()).exists(), "{stdout}");
 
-    // make with html/url/tags defers to the import phase (exit 1, clean line).
+    // make puts --tags in the note's metadata.
+    let (exit, stdout, _) = sandbox.run(&[
+        "scheme",
+        "make",
+        "--title",
+        "Tagged",
+        "--txt",
+        "content",
+        "--tags",
+        "one, #two,,",
+    ]);
+    assert_eq!(exit, Exit::Ok);
+    let made = fs::read_to_string(stdout.trim()).unwrap();
+    assert!(made.starts_with("Tags: one, two\n"), "{made}");
+    assert!(made.ends_with("Tagged\ncontent"), "{made}");
+
+    let (exit, stdout, _) = sandbox.run(&["new", "Labelled", "--tags", "one"]);
+    assert_eq!(exit, Exit::Ok);
+    let made = fs::read_to_string(stdout.trim()).unwrap();
+    assert!(made.starts_with("Tags: one\n"), "{made}");
+
+    // Pages are the app's to convert, and the message says how.
     let (exit, _, stderr) = sandbox.run(&["scheme", "make", "--title", "X", "--html", "<p>y</p>"]);
     assert_eq!(exit, Exit::Trouble);
-    assert!(stderr[0].contains("Phase 21"), "{stderr:?}");
+    assert!(stderr[0].contains("commonplace://"), "{stderr:?}");
 
-    // markdownify defers the same way.
     let (exit, _, stderr) = sandbox.run(&["scheme", "markdownify"]);
     assert_eq!(exit, Exit::Trouble);
-    assert!(stderr[0].contains("Phase 21"), "{stderr:?}");
+    assert!(stderr[0].contains("commonplace://"), "{stderr:?}");
 
     // unknown action is usage.
     let (exit, _, _) = sandbox.run(&["scheme", "frob"]);

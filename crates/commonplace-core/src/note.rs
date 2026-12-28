@@ -199,6 +199,20 @@ impl NoteBody {
     }
 }
 
+/// Whether Syncthing made this file by setting aside the losing side
+/// of a conflict: `<name>.sync-conflict-<date>-<time>-<device>.<ext>`.
+/// It is a note like any other, but not the one links mean.
+pub fn is_conflict_copy(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let Some((_, stamp)) = name.rsplit_once(".sync-conflict-") else {
+        return false;
+    };
+    let digits = |text: &str, count: usize| {
+        text.len() >= count && text.as_bytes()[..count].iter().all(u8::is_ascii_digit)
+    };
+    digits(stamp, 8) && stamp.as_bytes().get(8) == Some(&b'-') && digits(&stamp[9..], 6)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

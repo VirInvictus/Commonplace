@@ -6,6 +6,7 @@
 //! editor keeps one undo buffer per visited note and flushes drafts
 //! through the guarded store write path.
 
+mod bring;
 mod notes;
 mod routes;
 mod settings;
@@ -34,6 +35,7 @@ use crate::editor::{self, AUTOSAVE_MS, Debounce, Editor};
 use crate::field::{Action, Dir, FieldModel, Focus, Row};
 use crate::linked::LinkedLine;
 use crate::lists::{self, NoteNode, Record, Rows};
+use crate::pictures::Album;
 use crate::prefs::Prefs;
 use crate::preview::Preview;
 use crate::preview_model;
@@ -1223,20 +1225,13 @@ fn schedule_preview(state: &Shared) {
     if !borrowed.preview.pane.is_visible() {
         return;
     }
-    let large = borrowed.editor.view.buffer().char_count() as usize > crate::markdown::NOTE_LIMIT;
-    let delay = if large {
-        preview_model::LARGE_PAUSE_MS
-    } else {
-        preview_model::SMALL_PAUSE_MS
-    };
+    let delay = preview_model::pause(borrowed.editor.view.buffer().char_count() as usize);
     let weak = Rc::downgrade(state);
-    borrowed
-        .preview_wait
-        .schedule(std::time::Duration::from_millis(delay), move || {
-            if let Some(state) = weak.upgrade() {
-                refresh_preview(&state);
-            }
-        });
+    borrowed.preview_wait.schedule(delay, move || {
+        if let Some(state) = weak.upgrade() {
+            refresh_preview(&state);
+        }
+    });
 }
 
 fn refresh_preview(state: &Shared) {
@@ -1271,7 +1266,17 @@ fn refresh_preview(state: &Shared) {
         &borrowed.folder,
         false,
     );
-    borrowed.preview.set_page(title, identity, rendered);
+    let album = album(&borrowed);
+    borrowed.preview.set_page(title, identity, rendered, album);
+}
+
+/// Where the open note's pictures are.
+fn album(state: &State) -> Album {
+    let note = state.editor.active_path().and_then(Path::parent);
+    Album {
+        beside: note.unwrap_or(&state.folder).to_owned(),
+        top: state.folder.clone(),
+    }
 }
 
 fn connect_editor_buffer(state: &Shared, buffer: &sourceview5::Buffer) {
@@ -1804,6 +1809,7 @@ fn main_menu() -> gio::Menu {
     let note = gio::Menu::new();
     note.append(Some("Save as HTML…"), Some("win.save-html"));
     note.append(Some("Save a web page…"), Some("win.add-page"));
+    note.append(Some("Import notes…"), Some("win.import"));
     menu.append_section(None, &note);
     let app = gio::Menu::new();
     app.append(Some("Back"), Some("win.back"));
@@ -1901,6 +1907,13 @@ fn install_actions(
     plain("preferences", settings::show);
     plain("add-page", routes::ask_page);
     plain("copy-link", routes::copy_link);
+    plain("import", bring::choose);
+    plain("paste-markdown", bring::paste);
+    {
+        let borrowed = state.borrow();
+        bring::drop_on_list(state, &borrowed.list);
+        bring::drop_on_page(state, &borrowed.editor.view);
+    }
     let link = gio::SimpleAction::new("open-link", Some(glib::VariantTy::STRING));
     let weak = Rc::downgrade(state);
     link.connect_activate(move |_, link| {
@@ -2051,6 +2064,8 @@ fn install_actions(
         ("win.keys", "<Control>question"),
         ("win.preferences", "<Control>comma"),
         ("win.add-page", "<Control><Shift>u"),
+        ("win.import", "<Control><Shift>i"),
+        ("win.paste-markdown", "<Control><Shift>v"),
         ("win.close", "<Control>q"),
     ] {
         app.set_accels_for_action(action, &[keys]);
@@ -2124,7 +2139,7 @@ fn save_html(state: &Shared, parent: &ApplicationWindow) {
     let report = Rc::downgrade(state);
     borrowed
         .preview
-        .save_html(parent, &title, &rendered, move |error| {
+        .save_html(parent, &title, &rendered, &album(&borrowed), move |error| {
             if let Some(state) = report.upgrade() {
                 state.borrow().editor.message(error);
             }

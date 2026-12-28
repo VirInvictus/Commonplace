@@ -43,7 +43,11 @@ ode to the bloggers and their commonplace books.
 4. **External changes are first-class.** Files changed outside the app
    are picked up (file watching plus scan), never clobbered, and never
    locked. The folder must stay syncthing-safe: no lock files, no
-   sidecars that other tools must respect.
+   sidecars that other tools must respect. The evidence for this and
+   the one above is `crates/commonplace/tests/convergence.rs`: the
+   app's store, the CLI, and an outside program write to one folder
+   together, and afterwards all agree, no reported write is missing,
+   and the folder holds notes only.
 5. **Local-first.** Fully functional offline. No cloud sync in scope
    (files stay syncthing-friendly instead; a Simplenote importer may
    exist as a one-way converter, never as a sync engine).
@@ -81,8 +85,11 @@ ode to the bloggers and their commonplace books.
   and upstream MMD is deprecated toward MMD 7 with no migration
   statement; comrak is the engine behind the render boundary instead.
 - Finder tags and upstream file dates on exported files: the tag export
-  has no Linux analog (row 64 divergence), and std has no set-mtime API
-  for the date hand-off, so an exported file carries its export time.
+  has no Linux analog (row 64 divergence), and an exported file carries
+  its export time. Imported notes do keep their dates (row 46).
+- A browser extension. nvALT shipped one for Safari; web clippers are
+  the browser's own ecosystem, and the `make` link does the same job
+  from any bookmarklet or script (row 47).
 
 ## 5. Parity program
 
@@ -146,11 +153,11 @@ number from `roadmap.md`.
 | 43 | Preview templates | ALT | 15 | map §5. A template uses `{%content%}`, `{%title%}`, and optional `{%style%}` slots. |
 | 44 | Export: multi-note, HTML + text (RTF/DOC cut, rationale) | NV, ALT | 7 | map §1.5; spec §4 |
 | 45 | Import: URL + Readability + markdownify | ALT | 18 | delta §1 (3.0.15/16). `dom_smoothie` finds the article and `htmd` writes the Markdown, in the app crate only. Pages over 8 MiB, other schemes, and answers that are not text are refused. The note starts with its title and a `From <address>` line, and a title never makes a folder |
-| 46 | Simplenote: one-way importer only, no sync | CP | 21 | scoping decision 2026-11-17; upstream kept live sync (map §6) |
+| 46 | Simplenote: one-way importer only, no sync | CP | 21 | scoping decision 2026-11-17; upstream kept live sync (map §6). The export `.zip`, or the `notes.json` in it, in the current shape or the older list. Kept: text, tags, the Markdown flag as `.md` or `.txt`, the modified time, and pins as bookmarks (formats §2). Everything else is dropped, trashed notes stay behind, and a note whose text the folder already holds is skipped, so a second import adds nothing (v0.12.0). Text and HTML files come in the same way, from **Import notes** or a drop on the list |
 | 47 | URL scheme find/make/markdownify/add-theme | ALT | 18 | delta §3 route table; `x-nvultra://find` courtesy shape [CP]. The schemes `commonplace`, `x-nvultra`, `nvalt`, and `nv` parse alike and the first two are registered. `find` opens the one note the words name and searches otherwise, an unknown host is a search, and the NV/SN id parameters are read and ignored. `make` never overwrites. `add-theme` shows the address and waits for a yes, since any page can hold a link |
 | 48 | Saved searches on hotkey slots | ULTRA | 9, 17 | ultra §1; shared CLI/app store [CP]; Ctrl+Shift+0 to 9 in the app, by the digit printed on the key in any layout |
 | 49 | Collections: unlimited folders, subfolders flat, slash titles | ULTRA | 16 | ultra §1 |
-| 50 | Preferences panes parity (General/Notes/Editing/Fonts/Debug) | ALT | 19 | delta §4 inventory, as three pages: Page, Notes, Writing. Not carried: the Debug page (messages go to the journal), the list font (rows are set to fit), spell checking (needs a library that is not a dependency), and styled paste, which Phase 21 decides |
+| 50 | Preferences panes parity (General/Notes/Editing/Fonts/Debug) | ALT | 19 | delta §4 inventory, as three pages: Page, Notes, Writing. Not carried: the Debug page (messages go to the journal), the list font (rows are set to fit), spell checking (needs a library that is not a dependency), and styled paste: Ctrl+V pastes text and Ctrl+Shift+V turns formatted text into Markdown (v0.12.0) |
 | 51 | Library encryption | NV | 22 | gated; recommendation defer past 1.0 (spec §4) |
 | 52 | Flatpak + desktop + metainfo + scheme handler | CP | 23 | brief §3 baseline; house packaging |
 | 53 | `Title:` metadata overrides the displayed title | CP | 5 | formats §1: nvALT has zero `Title:` awareness, nvUltra undocumented; the override rule is Commonplace's pinned decision |
@@ -161,7 +168,7 @@ number from `roadmap.md`.
 | 58 | Diacritic folding: on, case + Latin diacritics, for queries and caches | ULTRA | 2 | DECISION (roadmap Phase 2, ledger row): queries and per-note caches fold case AND strip diacritics before matching (ultra search-syntax: "strips diacritics ... in addition to ignoring case"; "bucher" matches "Bücher"). Recorded divergence from NV, whose match is byte-wise `strstr` over lowercased UTF-8 with diacritics significant (map §2), and from nvALT's own tag-prefix check, which is lowercase-only (`TagSearch.m:9-15`): Commonplace folds there too. Fold scope: Unicode canonical decomposition to one ASCII base letter plus combining marks (Latin-1, Extended-A/B, Extended Additional); letters without decompositions (æ, ø, đ, ł, þ, ß) are base letters, not diacritics, and stay themselves |
 | 59 | Query grammar superset: parens > NOT > AND > OR, implicit AND, uppercase keyword operators, NV separators preserved | NV, ALT, ULTRA | 2 | ULTRA adds booleans with keyword and symbol forms (`AND`, `&&`, `&`; `OR`, `||`, `|`; `NOT`, `!`), parentheses, and quoted exact ordered phrases; without an operator, implicit AND (ultra search-syntax, all examples uppercase). Resolutions Commonplace pins where the grammars overlap: (1) operators are the uppercase keywords and the symbols only, so lowercase `and`/`or`/`not` stay ordinary terms (NV lowercased the whole query before tokenizing, map §2, so NV queries never contained uppercase operators); (2) `:` keeps NV's token-separator role over `space : tab CR LF` (`NotationController.m:1396`) except in the leading `tag:` operator, so `#unix:admin` is `#unix` AND `admin` (the split nvALT's highlighter documents, `TagSearch.m:90-91`); (3) any `"` switches the whole query to phrase mode per NV's re-tokenization (`TagSearch.m:14-19`, `NotationController.m:1396`), where quoted segments are exact ordered needles and an unterminated quote extends to the end, and tokens are trimmed of surrounding whitespace, where upstream's filter path kept raw strsep tokens including stray spaces (the trim matches the parse side so one needle set governs both); (4) the empty query filters nothing (invariant 2); (5) grammar failures (unclosed paren, unbalanced close, operator missing an operand) are error values, never app errors |
 | 60 | dateCreated from the file's birth time where the filesystem provides it, else the modified time; sort keys and tiebreaks | CP | 3 | upstream reads the HFS createDate at load (`NoteObject.m:1517-1525`); Linux exposes statx btime through `Metadata::created()`, which some filesystems do not provide, so Commonplace falls back to the mtime rather than failing the load. Recorded here with the sort machinery: the title comparator works on the folded key (byte order, locale-free, consistent with row 58) where upstream used case-insensitive `CFStringCompare`, and its UUID-bytes final tiebreak (`NoteObject.m:208-210`) becomes a path tiebreak, since a files-first engine has no per-note UUIDs. The labels column joins at Phase 5; the incremental filter's prefix-resume path applies to plain AND-chains (the NV grammar upstream's resume was built for), while operator and group queries re-filter naively from all notes, where upstream has no resume semantics to preserve |
-| 61 | Syncthing conflict files are ordinary notes | CP | 4 | `*.sync-conflict-*` files pass scan admission like any note (their extensions are ordinary), never hidden and never merged; a create whose derived filename collides with one resolves through the row-4 collision suffix, per the 2026-11-17 scoping decision |
+| 61 | Syncthing conflict files are ordinary notes | CP | 4 | `*.sync-conflict-*` files pass scan admission like any note (their extensions are ordinary), never hidden and never merged; the list marks one as a conflict, and a link never means the copy while its note exists (v0.12.0); a create whose derived filename collides with one resolves through the row-4 collision suffix, per the 2026-11-17 scoping decision |
 | 62 | Write coalescing: two independent handles | ALT | 4 | the upstream asymmetry ported exactly (`NotationController.m:1082-1100`): an edit cancel-and-rearms a 2.7 s write debounce but never the 15 s cadence timer ("next user change always invalidates queued write from performSelector, but not queued write from timer"), so edits coalesce yet every change reaches disk within 15 s; a completed flush clears both handles |
 | 63 | External-change reconciliation keys on path + re-stat | ALT | 4 | the Phase 4 reconcile rescans with row-1 admission and diffs by path: new paths add, missing paths remove, `(mtime, size)`-changed paths re-read (upstream's `synchronizeNotesFromDirectory` change triple at `NotationDirectoryManager.m:358-360`; rename detection by CNID/content is upstream identity bookkeeping a path-keyed store does not need: `statx` btime survives external renames anyway). Link rewriting happens only on engine-issued renames; upstream never rewrote links on any path (contract §3B: the hook is an empty stub) |
 | 64 | The tag store: MMD metadata blocks primary, inline `#tags` counted, derived indexes, no Finder tags | ULTRA, CP | 5 | nvUltra's metadata tagging (row 23) plus inline `#tags` as a [CP] superset; both indexes are derived and rebuildable from bodies alone. No Finder-tag parity: the recorded divergence (map §7 note 5, no desktop-standard tag store on Linux). The `tags:` value is nvUltra's comma-separated convention (formats §1.3); the inline-tag grammar is pinned by Commonplace (nvUltra's exact inline rule is undocumented): a `#` at a word boundary followed by letters/digits/hyphens/underscores, holding at least one letter, and outside code, URLs, and link targets. The metadata value may also be a YAML list, `[a, b]` or one `- a` per line (v0.10.0) |
@@ -179,7 +186,12 @@ number from `roadmap.md`.
 
 The editor saves after 350 ms without edits and flushes on note
 switch, close, and external-editor launch. Each save checks the disk
-against the editor's own snapshot. A conflicting file or deletion
+against the editor's own snapshot, swaps the files in one step
+(`renameat2` with `RENAME_EXCHANGE`), and checks what came out: if
+someone wrote in between, their file goes back and the save is
+refused. A filesystem without the swap gets the check alone. A save
+keeps the file's permissions and writes through a symlink. A
+conflicting file or deletion
 keeps the draft available to save as a copy. Watcher echoes retain
 undo history. A clean open buffer may reload external edits once
 input-method composition ends. The external editor receives the note
@@ -248,6 +260,11 @@ and the preview.
   theme's paper and text. Font and line-height keys in a theme are
   ignored. Saving a theme file recolors the open window.
 - An imported stylesheet goes over the theme in the preview.
+- Pictures show when they are files in the collection, looked up
+  beside the note and then from the top of the folder, up to 24 MiB.
+  Saved HTML holds them inside the file. Nothing outside the folder is
+  read and nothing is fetched. A picture dropped on the page from
+  elsewhere is copied beside the note.
 
 ### One window
 
@@ -320,11 +337,16 @@ option is a usage error.
   error, never silently dropped on write: the writer emits exactly
   what was read.
 
-On Linux, CLI appends lock the notes directory handle before scanning
-the folder and hold the lock through the atomic save. Overlapping
-CLI appends therefore resolve and update in sequence. The lock is
-advisory and local to cooperating processes. It creates no lockfile
-or sidecar. If the filesystem cannot grant the lock, append exits 1.
+Saves by the app and the CLI take turns in each directory with an
+advisory lock on the directory itself, held for one save. It creates
+no lockfile or sidecar. A lock that is not granted within a second is
+passed over, since the check on the note's own text still guards the
+save. When another writer was first, `append` reads the note again and
+adds its text to that, so no append is lost.
+
+`new` and `scheme make` take `--tags a,b` and write them as the note's
+`Tags:` line. Web pages need the app: `scheme make --html`, `--url`,
+and `scheme markdownify` exit 1 and name the link to use.
 
 ## 7. Versioning
 

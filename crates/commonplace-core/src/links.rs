@@ -189,6 +189,19 @@ impl LinkTargets {
                 }
             }
         }
+        // A conflict copy keeps its note's title. Links go on meaning
+        // the note while there is one.
+        let copies: Vec<bool> = notes
+            .iter()
+            .map(|note| crate::note::is_conflict_copy(&note.path))
+            .collect();
+        if copies.contains(&true) {
+            for indexes in candidates.values_mut() {
+                if indexes.iter().any(|&index| !copies[index]) {
+                    indexes.retain(|&index| !copies[index]);
+                }
+            }
+        }
         Self { candidates }
     }
 

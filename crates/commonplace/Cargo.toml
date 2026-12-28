@@ -41,3 +41,7 @@ serde_json = "1.0"
 # Web pages as notes (spec row 45): the article, then its Markdown.
 dom_smoothie = "0.20"
 htmd = "0.8"
+
+[dev-dependencies]
+# The convergence test runs the CLI beside the app's store.
+commonplace-cli = { path = "../commonplace-cli" }

@@ -715,7 +715,7 @@ interoperability, map §1.5 NVTheme] and plain CSS preview themes.
 - [x] docs carried: spec rows, patchnotes entry
 - [x] M2 fired (documentation catch-up milestone below)
 
-## Phase 20: Hardening: sync-safety, perf, large notes
+## Phase 20: Hardening: sync-safety, perf, large notes (done, v0.12.0)
 
 Goal: make invariant 4 (Syncthing-safe) and invariant 7 (10k notes,
 instant) provable rather than intended.
@@ -729,15 +729,17 @@ count blank, preview sliced, delay 0.6s) asserted in one integration
 suite; 10k-note benchmark gates (filter keystroke budget, cold load
 budget) in CI; fractional-scale + Wayland smoke pass (brief §3).
 
-- [ ] convergence tests (editor + CLI + external writer interleaved)
-- [ ] conflict-file lifecycle test
-- [ ] no-lock/no-sidecar audit of the notes tree
-- [ ] 300KB contracts end-to-end in one integration suite
-- [ ] 10k-note perf gates wired into CI
-- [ ] fractional-scale + Wayland smoke pass
-- [ ] docs carried: spec invariant evidence, patchnotes entry
+- [x] convergence tests (editor + CLI + external writer interleaved)
+- [x] conflict-file lifecycle test
+- [x] no-lock/no-sidecar audit of the notes tree
+- [x] 300KB contracts end-to-end in one integration suite
+- [x] 10k-note perf gates wired into CI
+- [x] Wayland smoke pass, native at 1x and 2x (headless weston)
+- [ ] fractional scale, on a real 1.25x or 1.5x screen (moved to the
+      v1.0.0 sign-off: weston only takes whole scales)
+- [x] docs carried: spec invariant evidence, patchnotes entry
 
-## Phase 21: Importers
+## Phase 21: Importers (done, v0.12.0)
 
 Ports [ALT]: Import URL with Readability processing and the
 markdownify verb (delta §1; map §1.10); file-drop/file batch import
@@ -768,12 +770,12 @@ everything else dropped) are pinned in formats §2, including the
 `systemTags` vocabulary and the `markdown` flag as the exact
 md-vs-plaintext marker.
 
-- [ ] URL import + markdownify verb
-- [ ] file-drop / batch import
-- [ ] Simplenote export-archive importer (one-way, per the ledger)
-- [ ] converter DECISION answered
-- [ ] Safari-extension cut recorded in spec §4
-- [ ] docs carried: spec §4, patchnotes entry, README import section
+- [x] URL import + markdownify verb (shipped in v0.11.0)
+- [x] file-drop / batch import, and formatted paste as Markdown
+- [x] Simplenote export-archive importer (one-way, per the ledger)
+- [x] converter DECISION answered
+- [x] Safari-extension cut recorded in spec §4
+- [x] docs carried: spec §4, patchnotes entry, README import section
 
 ## Phase 22: Encryption (gated, optional)
 
@@ -882,7 +884,7 @@ last three batches into five and added the design pass that leads them.
 | v0.9.0 | 16A | the typeset page: a design pass over the window, list, editor, and preview, with the bugs it uncovered (shipped 2026-12-27) |
 | v0.10.0 | 17 | tags UI, bookmarks, row editing, backlinks before a rename, the Trash (shipped 2026-12-27) |
 | v0.11.0 | 18-19 | the URL scheme, page import, preferences + theming, "Linked from"; **M2 fires here** (shipped 2026-12-28) |
-| v0.12.0 | 20-21 | hardening (sync-safety, perf gates into CI) + importers |
+| v0.12.0 | 20-21 | hardening (sync-safety, perf gates into CI) + importers (shipped 2026-12-28) |
 | v0.13.0 | 22-23 | the encryption gate answered (defer past 1.0) + packaging (desktop, metainfo, Flatpak, `release.yml`) |
 | v1.0.0 | 24 | the parity audit and the contract-is-the-promise release; **M3** |
 
@@ -915,7 +917,7 @@ cut, verbatim tag messages).
 | Keyboard translation: mac ⌘→Ctrl, ⌥→Alt, ⌃⌘X→Ctrl+Alt+X; collision pass (preview → Ctrl+Alt+P; paragraph-move convergence; line-shift unbound) | 14 | Shipped for editor commands in v0.7.0. Preview binding reserved for Phase 15. |
 | Text-index units: `char`s in-engine (caps and slices in chars, not bytes or UTF-16 units); bytes only at disk/comrak boundaries | 1 | decided (Phase 1 confirms: the title cap and its space window count chars, `note::NoteTitle`) |
 | Event bus: the 13-name nvALT notification inventory becomes the typed Event enum (2 dead names dropped) | 11 | decided (crosswalk §4) |
-| Concurrent local writes: advisory directory locking for CLI append, atomic no-replace publication for create | 4, 8 | decided in v0.6.3 (#4). The folder stays free of lockfiles and external-writer convergence stays in Phase 20. |
+| Concurrent local writes: advisory directory locking for CLI append, atomic no-replace publication for create | 4, 8 | decided in v0.6.3 (#4), widened in v0.12.0: every save takes the lock for its directory and verifies what it swapped out, and appends retry. The folder stays free of lockfiles. |
 | Write coalescing: two independent handles; user edits cancel the write coalescer but never the fsync cadence | 4 | decided (crosswalk §10, upstream comment cited) |
 | Undo contracts: undo dirties the file; group nesting during undo; per-note stacks with stored closures | 12 | decided (crosswalk §9, upstream behavior) |
 | Modifier-hold popovers | 12 | Dropped in v0.7.0. Word count has a visible display and a keyboard toggle. |
@@ -929,6 +931,8 @@ cut, verbatim tag messages).
 | Cmd-[0-9] namespace: bookmarks [ALT]; saved searches take Shift-Cmd-[0-9] [CP] | 17 | decided 2026-12-27 with Brandon: Ctrl+1 to 9 opens bookmarks, Ctrl+Shift+0 to 9 runs saved searches |
 | Cmd-click create dedup: bind-or-refuse (upstream duplicates) | 18 | decided 2026-12-27 with Brandon: a link opens the note that exists and creates only when there is none |
 | HTML→Markdown: dom_smoothie + htmd (app crate side) | 21 | decided 2026-12-27 with Brandon: `dom_smoothie` 0.20 + `htmd` 0.8, with `serde_json` for the Simplenote archive |
+| Zip reading for the Simplenote archive | 21 | decided in v0.12.0: one file is found by hand and inflated by GIO, so no zip crate |
+| Styled paste (upstream preference) | 21 | decided in v0.12.0: Ctrl+V is always text, Ctrl+Shift+V writes Markdown |
 | Encryption | 22 | decided 2026-12-27 with Brandon: deferred past 1.0 (age + keyring named if reopened) |
 | Config parsing: hand-written TOML subset in core, no serde | 8 | decided (crosswalk §11, dependency-free contract) |
 | Global activation hotkey: XDG GlobalShortcuts portal vs drop | 19 | decided 2026-12-27 with Brandon: dropped; the desktop binds a key to the launcher and the running window comes forward |

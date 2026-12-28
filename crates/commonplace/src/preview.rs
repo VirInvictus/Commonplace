@@ -10,6 +10,7 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use webkit6::prelude::*;
 
+use crate::pictures::Album;
 use crate::preview_model::{Rendered, html_escape};
 
 const SCHEME: &str = "commonplace-preview";
@@ -58,7 +59,7 @@ fonts!(
 
 const LIVE_SHELL: &str = r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src commonplace-preview:; style-src commonplace-preview: 'unsafe-inline'; font-src commonplace-preview:; img-src data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src commonplace-preview:; style-src commonplace-preview: 'unsafe-inline'; font-src commonplace-preview:; img-src data: commonplace-preview:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="stylesheet" href="preview.css"><link rel="stylesheet" href="katex.css">
 <link rel="stylesheet" href="highlight-light.css" media="(prefers-color-scheme: light)">
 <link rel="stylesheet" href="highlight-dark.css" media="(prefers-color-scheme: dark)">
@@ -83,6 +84,7 @@ struct Page {
 }
 
 pub struct Preview {
+    album: Rc<RefCell<Album>>,
     pub pane: gtk4::Box,
     web: webkit6::WebView,
     message: gtk4::Label,
@@ -99,7 +101,11 @@ impl Preview {
             security.register_uri_scheme_as_secure(SCHEME);
             security.register_uri_scheme_as_cors_enabled(SCHEME);
         }
-        context.register_uri_scheme(SCHEME, serve_asset);
+        let album: Rc<RefCell<Album>> = Rc::default();
+        let served = album.clone();
+        context.register_uri_scheme(SCHEME, move |request| {
+            serve_asset(request, &served.borrow());
+        });
         let content = webkit6::UserContentManager::new();
         let web = webkit6::WebView::builder()
             .web_context(&context)
@@ -120,6 +126,7 @@ impl Preview {
         pane.set_visible(false);
 
         let preview = Rc::new(Self {
+            album,
             pane,
             web,
             message,
@@ -167,7 +174,8 @@ impl Preview {
         }
     }
 
-    pub fn set_page(&self, title: String, identity: String, rendered: Rendered) {
+    pub fn set_page(&self, title: String, identity: String, rendered: Rendered, album: Album) {
+        *self.album.borrow_mut() = album;
         *self.page.borrow_mut() = Some(Page {
             title,
             identity,
@@ -227,9 +235,10 @@ impl Preview {
         parent: &gtk4::ApplicationWindow,
         title: &str,
         rendered: &Rendered,
+        album: &Album,
         report: impl Fn(&str) + 'static,
     ) {
-        let document = export_document(title, &rendered.markup, &self.theme.borrow());
+        let document = export_document(title, &album.embed(&rendered.markup), &self.theme.borrow());
         let filename = commonplace_core::store::derive_filename(title, "html", |_| false);
         gtk4::FileDialog::builder()
             .title("Save as HTML")
@@ -297,7 +306,7 @@ impl Preview {
     }
 }
 
-fn serve_asset(request: &webkit6::URISchemeRequest) {
+fn serve_asset(request: &webkit6::URISchemeRequest, album: &Album) {
     let path = request.path().unwrap_or_default();
     let entry = match path.as_str() {
         "/preview.css" => Some(("text/css", CSS.as_bytes())),
@@ -316,6 +325,10 @@ fn serve_asset(request: &webkit6::URISchemeRequest) {
     if let Some((mime, bytes)) = entry {
         let stream = gio::MemoryInputStream::from_bytes(&glib::Bytes::from_static(bytes));
         request.finish(&stream, bytes.len() as i64, Some(mime));
+    } else if let Some((mime, bytes)) = album.read(&path) {
+        let size = bytes.len() as i64;
+        let stream = gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(bytes));
+        request.finish(&stream, size, Some(mime));
     } else {
         request.finish_error(&mut glib::Error::new(
             gio::IOErrorEnum::NotFound,
