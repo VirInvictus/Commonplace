@@ -25,6 +25,12 @@ Newest first.
   narrow to the completed title.
 - Create a note when a title has an unfinished parenthesis, instead of
   opening whichever note was selected before.
+- Use one title for a note everywhere. `# Garden` is "Garden" in the
+  list, the CLI, and exports, and `[[Garden]]` links to it. A note
+  that starts with metadata goes by the text below it.
+- Keep the text when renaming. A rename used to overwrite the whole
+  first line, even when that line was a paragraph, and it dropped
+  heading marks.
 - Show failures to create a note, read the folder, or watch it in the
   window. They only reached the terminal before.
 - Keep typing quick in large folders. Searches resume between

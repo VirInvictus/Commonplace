@@ -449,9 +449,9 @@ fn load_entry(
         warnings.push(warning);
     }
     // The [CP] load-title rule (spec row 55): display title from the
-    // content's first line; the file's own name is only its path.
+    // text's first line; the file's own name is only its path.
     // Row 53: a Title: metadata override wins the display title.
-    let title = NoteTitle::from_body(body.as_str());
+    let title = NoteTitle::of_note(body.as_str(), path);
     let parsed = crate::metadata::parse_metadata(body.as_str());
     let title_override = parsed
         .metadata

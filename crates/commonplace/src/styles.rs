@@ -4,10 +4,9 @@
 use std::ops::Range;
 
 use commonplace_core::fold::fold;
-use commonplace_core::metadata::parse_metadata;
+use commonplace_core::metadata::{parse_metadata, text_offset};
 
 use crate::markdown;
-use crate::present::metadata_end;
 
 /// Paragraph styles first, then the inline ones that sit on top.
 /// Declaration order is the tag priority order.
@@ -86,7 +85,7 @@ pub fn scan(text: &str) -> Styled {
     if !markdown::within_limit(text) {
         return found;
     }
-    let meta_end = metadata_end(text);
+    let meta_end = text_offset(text);
     if meta_end > 0 {
         found.spans.push((0..meta_end, Style::Meta));
     }

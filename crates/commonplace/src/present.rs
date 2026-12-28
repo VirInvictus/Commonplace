@@ -1,10 +1,9 @@
-//! What a note looks like in the list: a clean title, an excerpt
-//! without Markdown marks, and a short date.
+//! What a note looks like in the list: an excerpt without Markdown
+//! marks, and a short date.
 
 use std::ops::Range;
 
-use commonplace_core::metadata::parse_metadata;
-use commonplace_core::note::{Note, NoteTitle};
+use commonplace_core::metadata::{parse_metadata, text_offset};
 use commonplace_core::query::find_needles;
 use gtk4::glib;
 
@@ -14,47 +13,6 @@ use crate::styles::{self, Style};
 /// never hands over more than this.
 pub const EXCERPT_CHARS: usize = 400;
 const SOURCE_BYTES: usize = 1600;
-
-/// Where a note's text begins, past any metadata block. Most notes
-/// have none, and their first line says so without a full parse.
-pub fn metadata_end(body: &str) -> usize {
-    let first = body.lines().next().unwrap_or_default();
-    if !first.contains(':') && !first.starts_with("---") {
-        return 0;
-    }
-    let parsed = parse_metadata(body);
-    if parsed.metadata.is_empty() {
-        0
-    } else {
-        parsed.end_offset
-    }
-}
-
-/// The title as a reader would say it: heading marks dropped, and a
-/// note that opens with metadata named by the text below it.
-pub fn title(note: &Note) -> String {
-    if note.title_override.is_some() {
-        return note.display_title().to_owned();
-    }
-    let body = note.body.as_str();
-    let start = metadata_end(body);
-    let title = if start == 0 {
-        note.display_title().to_owned()
-    } else if body[start..].trim().is_empty() {
-        note.path
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    } else {
-        NoteTitle::from_body(&body[start..]).as_str().to_owned()
-    };
-    let bare = title.trim_start_matches('#');
-    if bare.len() < title.len() && bare.starts_with(' ') && !bare.trim().is_empty() {
-        bare.trim().to_owned()
-    } else {
-        title
-    }
-}
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Excerpt {
@@ -111,7 +69,7 @@ pub fn excerpt(body: &str, needles: &[String]) -> Excerpt {
 
 /// Where the text under the metadata and title begins.
 fn text_start(body: &str) -> usize {
-    let mut at = metadata_end(body);
+    let mut at = text_offset(body);
     let titled = parse_metadata(&body[..at])
         .metadata
         .title()
@@ -204,42 +162,12 @@ fn short_date(now: &glib::DateTime, then: &glib::DateTime) -> String {
 mod tests {
     use super::*;
 
-    fn note(text: &str) -> Note {
-        let folder = std::env::temp_dir().join(format!(
-            "commonplace-present-{}-{}",
-            std::process::id(),
-            text.len()
-        ));
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("File name.md"), text).unwrap();
-        let note = commonplace_core::store::load_folder(&folder)
-            .unwrap()
-            .store
-            .notes()[0]
-            .clone();
-        std::fs::remove_dir_all(&folder).unwrap();
-        note
-    }
-
-    #[test]
-    fn titles_read_cleanly() {
-        for (text, wanted) in [
-            ("Plain\nbody", "Plain"),
-            ("## Marked\nbody", "Marked"),
-            ("#tagged first\n", "#tagged first"),
-            ("Tags: a, b\n\nUnder it\n", "Under it"),
-            ("Tags: a, b\n", "File name"),
-            ("Title: Given\nTags: a\n\nOther\n", "Given"),
-        ] {
-            assert_eq!(title(&note(text)), wanted, "{text:?}");
-        }
-    }
-
     #[test]
     fn excerpts_drop_marks_and_join_lines() {
         let body = "Title\n\n**Bold** and [[a link]].\n\n- [ ] do\n- [x] done\n> said\n";
         assert_eq!(excerpt(body, &[]).text, "Bold and a link. do done said");
         assert_eq!(excerpt("Tags: x\n\nT\nafter", &[]).text, "after");
+        assert_eq!(excerpt("Book: Dune\nagain", &[]).text, "again");
         assert_eq!(excerpt("Only a title", &[]), Excerpt::default());
         let long = format!("T\n{}", "é ".repeat(4000));
         assert_eq!(excerpt(&long, &[]).text.chars().count(), EXCERPT_CHARS);

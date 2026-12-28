@@ -195,7 +195,14 @@ impl LinkTargets {
     /// Report every exact candidate, even when one matches by title
     /// and another matches by stem. Search still uses its own ranking.
     pub fn resolve(&self, label: &str) -> LinkTarget<'_> {
-        self.resolve_folded(&fold(label))
+        let found = self.resolve_folded(&fold(label));
+        // Links written before titles dropped their heading marks.
+        match crate::note::heading_marks(label) {
+            marks if marks > 0 && found == LinkTarget::Missing => {
+                self.resolve_folded(&fold(&label[marks..]))
+            }
+            _ => found,
+        }
     }
 
     fn resolve_folded(&self, label: &str) -> LinkTarget<'_> {

@@ -12,7 +12,7 @@
 //! difference that only widens caps for astral-plane text.
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::Utf8Error;
 use std::time::SystemTime;
 
@@ -34,12 +34,11 @@ pub struct Note {
     /// The file backing this note, as given to the loader (folder
     /// joined with the file name).
     pub path: PathBuf,
-    /// Derived fallback title: the content's first line under the
-    /// row-3 rule, the raw file text the filename source is.
+    /// Derived title: the first line of the text under any metadata,
+    /// without heading marks (row 55).
     pub title: NoteTitle,
     /// A `Title:` metadata override (spec row 53): when present it
-    /// wins the display title; the first line stays the filename
-    /// source.
+    /// wins the display title.
     pub title_override: Option<String>,
     /// The folded DISPLAY-title key (`crate::fold` over
     /// [`Self::display_title`]): what matching, the alpha sorts, and
@@ -100,6 +99,20 @@ impl NoteTitle {
         }
     }
 
+    /// The title of a stored note (spec row 55): [`Self::from_body`]
+    /// over the text below any metadata, with Markdown heading marks
+    /// dropped. A note that is only metadata goes by its file name.
+    pub fn of_note(body: &str, path: &Path) -> Self {
+        let start = crate::metadata::text_offset(body);
+        let text = body[start..].trim_start();
+        if start > 0 && text.is_empty() {
+            return path.file_stem().map_or_else(Self::untitled, |stem| {
+                NoteTitle(stem.to_string_lossy().into_owned())
+            });
+        }
+        Self::from_body(&text[heading_marks(text)..])
+    }
+
     /// The upstream name for a note with no derivable title
     /// (`NSString_NV.m:320`; upstream localized the string, the port
     /// fixes the English value).
@@ -134,6 +147,17 @@ impl NoteTitle {
             .unwrap_or(TITLE_CAP);
         Some(line[..starts[cut_char]].to_owned())
     }
+}
+
+/// The length of the `## ` that opens a heading line, 0 when the line
+/// is not a heading or has no words after the marks.
+pub(crate) fn heading_marks(line: &str) -> usize {
+    let line = line.lines().next().unwrap_or_default();
+    let words = line.trim_start_matches('#');
+    if words.len() == line.len() || !words.starts_with(' ') || words.trim().is_empty() {
+        return 0;
+    }
+    line.len() - words.trim_start().len()
 }
 
 impl fmt::Display for NoteTitle {

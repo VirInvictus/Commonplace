@@ -433,7 +433,7 @@ impl Store {
 
 fn update_note_body(note: &mut Note, body: &str) {
     note.body = NoteBody::of(body);
-    note.title = NoteTitle::from_body(body);
+    note.title = NoteTitle::of_note(body, &note.path);
     note.title_override = crate::metadata::parse_metadata(body)
         .metadata
         .title()
@@ -515,47 +515,43 @@ fn same_file(first: &fs::Metadata, second: &fs::Metadata) -> bool {
         && first.modified().ok() == second.modified().ok()
 }
 
-/// Rewrite a note's title where the content says it is, for renames
-/// under row 53: a metadata block carrying a `Title:` key gets that
-/// line's value replaced in place (the block, its fences, and every
-/// other key survive); a metadata block WITHOUT a `Title:` key gains
-/// one at the block's top; a body without a block gets its first line
-/// replaced. Everything else stays byte for byte.
+/// Give a note's content a new title: through its `Title:` key when it
+/// has one, else in the title line, keeping heading marks. A first
+/// line that says more than its title does (a whole paragraph, or text
+/// after a tab) is content, so the new title goes above it.
 fn rewrite_title_in_content(content: &str, new_title: &str) -> String {
-    let parsed = crate::metadata::parse_metadata(content);
-    if parsed.end_offset == 0 {
-        // No metadata block: replace the first line (or the whole
-        // content when there is only one line), keeping its own
-        // line-ending style.
-        return match content.split_once('\n') {
-            Some((first, rest)) => {
-                if first.ends_with('\r') {
-                    format!("{new_title}\r\n{rest}")
-                } else {
-                    format!("{new_title}\n{rest}")
-                }
-            }
-            None => new_title.to_owned(),
+    let start = crate::metadata::text_offset(content);
+    let (block, rest) = content.split_at(start);
+    if crate::metadata::parse_metadata(block)
+        .metadata
+        .title()
+        .is_none()
+    {
+        let text = rest.trim_start();
+        let above = &rest[..rest.len() - text.len()];
+        if text.is_empty() {
+            return if start == 0 {
+                format!("{new_title}{content}")
+            } else {
+                insert_title_key(block, new_title) + rest
+            };
+        }
+        let line = text.lines().next().unwrap_or_default();
+        let marks = crate::note::heading_marks(line);
+        let words = &line[marks..];
+        return if NoteTitle::from_body(words).as_str() == words {
+            let tail = &text[line.len()..];
+            format!("{block}{above}{}{new_title}{tail}", &line[..marks])
+        } else {
+            let newline = if text[line.len()..].starts_with("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            format!("{block}{above}{new_title}{newline}{newline}{text}")
         };
     }
-    let block = &content[..parsed.end_offset];
-    let rest = &content[parsed.end_offset..];
-    let has_title = parsed.metadata.title().is_some();
     let mut rebuilt = String::with_capacity(content.len() + new_title.len());
-    if !has_title {
-        // Insert the Title line at the block's top: right after an
-        // opening fence, else at the very start.
-        let first_line_len = block.lines().next().map(|l| l.len()).unwrap_or(0);
-        if is_open_fence(&block[..first_line_len]) {
-            rebuilt.push_str(&block[..first_line_len + 1]);
-            rebuilt.push_str(&format!("Title: {new_title}\n"));
-            rebuilt.push_str(&block[first_line_len + 1..]);
-        } else {
-            rebuilt.push_str(&format!("Title: {new_title}\n"));
-            rebuilt.push_str(block);
-        }
-        return rebuilt + rest;
-    }
     // Replace the existing Title line's value in place.
     for line in block.lines_inclusive() {
         if is_open_fence(line) || line.trim().is_empty() {
@@ -573,6 +569,14 @@ fn rewrite_title_in_content(content: &str, new_title: &str) -> String {
         rebuilt.push_str(line);
     }
     rebuilt + rest
+}
+
+/// Add a `Title:` line at a block's top: right after an opening fence,
+/// else at the very start.
+fn insert_title_key(block: &str, new_title: &str) -> String {
+    let fence = block.split_inclusive('\n').next().unwrap_or_default();
+    let at = if is_open_fence(fence) { fence.len() } else { 0 };
+    format!("{}Title: {new_title}\n{}", &block[..at], &block[at..])
 }
 
 /// The line, including its terminating newline if it had one.
@@ -681,7 +685,7 @@ fn publish_new_note(temp: &Path, path: &Path) -> io::Result<()> {
 /// Build an in-memory `Note` from a file on disk: the shared tail of
 /// load and create.
 fn build_note(path: PathBuf, body: &NoteBody) -> Note {
-    let title = NoteTitle::from_body(body.as_str());
+    let title = NoteTitle::of_note(body.as_str(), &path);
     let meta = fs::metadata(&path).ok();
     let now = SystemTime::UNIX_EPOCH;
     Note {

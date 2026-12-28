@@ -225,7 +225,7 @@ fn bom_is_stripped_from_body_and_title_derivation() {
     folder.write("bom.md", b"\xEF\xBB\xBF# Title\nbody\n");
     let outcome = load_folder(folder.path()).unwrap();
     let note = &outcome.store.notes()[0];
-    assert_eq!(note.title.as_str(), "# Title");
+    assert_eq!(note.title.as_str(), "Title");
     assert_eq!(note.body.as_str(), "# Title\nbody\n");
 }
 

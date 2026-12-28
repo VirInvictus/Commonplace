@@ -296,10 +296,8 @@ fn title_metadata_overrides_and_survives_saves() {
     let outcome = load_folder(folder.path()).unwrap();
     let note = &outcome.store.notes()[0];
     assert_eq!(note.display_title(), "Real Display Name");
-    // The fallback title (the raw first line) is metadata-blind at the
-    // derivation level and would have shown "Title: Real Display Name"
-    // under nvALT parity (formats section 1.7).
-    assert_eq!(note.title.as_str(), "Title: Real Display Name");
+    // The derived title reads the text under the block (row 55).
+    assert_eq!(note.title.as_str(), "body text");
     assert_eq!(note.title_override.as_deref(), Some("Real Display Name"));
     // Search keys fold the display title.
     assert_eq!(note.folded_title.as_ref(), "real display name");
@@ -349,15 +347,77 @@ fn renaming_a_metadata_note_updates_its_title_key() {
         "---\nTitle: New Display\nAuthor: Someone\n---\n\nthe body"
     );
 
-    // And a block WITHOUT a Title key gains one at its top.
-    folder.write("tagged.md", "tags: inbox\n\nstuff");
+    // A block WITHOUT a Title key gains one when no text could carry
+    // the title.
+    folder.write("tagged.md", "tags: inbox\n");
     let outcome = load_folder(folder.path()).unwrap();
     let path = folder.path().join("tagged.md");
     let mut store = outcome.store;
     let renamed = store.rename_note(&path, "Tagged Now").unwrap();
     assert_eq!(renamed.display_title(), "Tagged Now");
     let on_disk = fs::read_to_string(&renamed.path).unwrap();
-    assert_eq!(on_disk, "Title: Tagged Now\ntags: inbox\n\nstuff");
+    assert_eq!(on_disk, "Title: Tagged Now\ntags: inbox\n");
+}
+
+/// Row 55: one title for the list, the links, and a rename.
+#[test]
+fn titles_drop_heading_marks_and_skip_metadata() {
+    for (text, wanted) in [
+        ("Plain\nbody", "Plain"),
+        ("## Marked\nbody", "Marked"),
+        ("#tagged first\n", "#tagged first"),
+        ("# \nbody", "# "),
+        ("Tags: a, b\n\n# Under it\n", "Under it"),
+        ("Tags: a, b\n", "file"),
+        ("---\nmood: calm\n---\n\nFenced\n", "Fenced"),
+        ("Book: Dune\nread it again\n", "Book: Dune"),
+        ("Meeting: budget\n\nnotes", "Meeting: budget"),
+        ("Title: Given\nTags: a\n\nOther\n", "Given"),
+    ] {
+        let folder = TempFolder::new("titles");
+        folder.write("file.md", text);
+        let store = load_folder(folder.path()).unwrap().store;
+        assert_eq!(store.notes()[0].display_title(), wanted, "{text:?}");
+    }
+}
+
+/// Row 55: a rename changes the title and nothing else.
+#[test]
+fn a_rename_keeps_everything_that_is_not_the_title() {
+    let long = "A first line that is a whole paragraph, well past sixty characters long.";
+    for (before, after) in [
+        ("Old\nbody", "New\nbody"),
+        ("Old", "New"),
+        ("Old\r\nbody", "New\r\nbody"),
+        ("## Old\nbody", "## New\nbody"),
+        ("\n\nOld\nbody", "\n\nNew\nbody"),
+        ("Tags: a\n\n# Old\nbody", "Tags: a\n\n# New\nbody"),
+        ("Book: Dune\nbody", "New\nbody"),
+        ("Old\tmore\nbody", "New\n\nOld\tmore\nbody"),
+        (long, &format!("New\n\n{long}")),
+        ("", "New"),
+    ] {
+        let folder = TempFolder::new("rename-content");
+        let path = folder.write("file.md", before);
+        let mut store = load_folder(folder.path()).unwrap().store;
+        let renamed = store.rename_note(&path, "New").unwrap();
+        assert_eq!(fs::read_to_string(&renamed.path).unwrap(), after);
+        assert_eq!(renamed.display_title(), "New", "{before:?}");
+    }
+}
+
+/// Row 25: a heading title is linked by its words, and a link from
+/// before the marks were dropped still finds it.
+#[test]
+fn links_reach_a_note_whose_title_is_a_heading() {
+    let folder = TempFolder::new("heading-links");
+    let target = folder.write("a.md", "# Garden\nbody");
+    folder.write("b.md", "B\nsee [[Garden]] and [[# Garden]]");
+    let mut store = load_folder(folder.path()).unwrap().store;
+    assert_eq!(store.link_index().backlinks_to("Garden").len(), 1);
+    store.rename_note(&target, "Orchard").unwrap();
+    let b = fs::read_to_string(folder.path().join("b.md")).unwrap();
+    assert_eq!(b, "B\nsee [[Orchard]] and [[Orchard]]");
 }
 
 /// Row 65: transclusion cycles are detected, acyclic graphs are not.

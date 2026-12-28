@@ -76,6 +76,41 @@ pub struct ParsedMetadata {
     pub end_offset: usize,
 }
 
+/// The keys that make an unfenced block metadata. Any `word: text`
+/// line parses as a key, so without this a note called "Book: Dune"
+/// would lose its title to the parser.
+const BLOCK_KEYS: [&str; 12] = [
+    "title",
+    "tags",
+    "subtitle",
+    "author",
+    "keywords",
+    "category",
+    "categories",
+    "css",
+    "baseheaderlevel",
+    "aliases",
+    "layout",
+    "slug",
+];
+
+/// Where a note's text begins: past a metadata block that is fenced
+/// or holds a known key, else 0.
+pub fn text_offset(body: &str) -> usize {
+    let first = body.lines().next().unwrap_or_default();
+    let fenced = first.starts_with("---");
+    if !fenced && !first.contains(':') {
+        return 0;
+    }
+    let parsed = parse_metadata(body);
+    let known = |(key, _): &(String, String)| BLOCK_KEYS.contains(&key.as_str());
+    if !parsed.metadata.is_empty() && (fenced || parsed.metadata.entries.iter().any(known)) {
+        parsed.end_offset
+    } else {
+        0
+    }
+}
+
 /// Is this line blank for our purposes (ends a block)?
 fn is_blank(line: &str) -> bool {
     line.trim().is_empty()

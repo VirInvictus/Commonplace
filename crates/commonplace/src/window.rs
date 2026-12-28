@@ -323,7 +323,7 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
                     .store
                     .notes()
                     .iter()
-                    .map(present::title)
+                    .map(|note| note.display_title().to_owned())
                     .collect()
             })
         },
@@ -1216,7 +1216,7 @@ fn populate(state: &Shared) {
                             let note = &notes[index];
                             Record {
                                 path: note.path.clone(),
-                                title: present::title(note),
+                                title: note.display_title().to_owned(),
                                 folder: note
                                     .path
                                     .strip_prefix(&*folder)
@@ -1354,7 +1354,7 @@ fn describe(state: &Shared) {
             .and_then(|path| borrowed.store.find_by_path(path))
             .map_or_else(
                 || "Commonplace".to_owned(),
-                |note| format!("{} · Commonplace", present::title(note)),
+                |note| format!("{} · Commonplace", note.display_title()),
             );
         window.set_title(Some(&title));
         for name in ["external", "save-html"] {
@@ -1605,7 +1605,7 @@ fn save_html(state: &Shared, parent: &ApplicationWindow) {
         return;
     };
     let draft = editor::buffer_text(&borrowed.editor.view.buffer());
-    let title = present::title(note);
+    let title = note.display_title().to_owned();
     let rendered = preview_model::render(
         &draft,
         0,

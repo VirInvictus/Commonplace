@@ -6,13 +6,12 @@ use std::path::Path;
 
 use commonplace_core::fold::fold;
 use commonplace_core::links::{LinkTarget, LinkTargets, transclusions};
-use commonplace_core::metadata::parse_metadata;
+use commonplace_core::metadata::{parse_metadata, text_offset};
 use commonplace_core::note::Note;
 use commonplace_core::render::NoteTransclusions;
 use comrak::{Options, markdown_to_html};
 
 use crate::markdown;
-use crate::present::metadata_end;
 
 pub const SMALL_PAUSE_MS: u64 = 50;
 pub const LARGE_PAUSE_MS: u64 = 600;
@@ -192,7 +191,7 @@ struct Opening {
 
 /// The first line of a note is its title, so the page sets it as one.
 fn opening_of(body: &str, title: &str) -> Opening {
-    let start = metadata_end(body);
+    let start = text_offset(body);
     let metadata = parse_metadata(&body[..start]).metadata;
     let mut markup = String::new();
     let mut lines = body[start..].lines().enumerate();
