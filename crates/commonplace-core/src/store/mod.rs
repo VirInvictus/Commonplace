@@ -21,8 +21,8 @@
 mod write;
 
 pub use write::{
-    CoalesceFire, DEFAULT_EXTENSION, FILENAME_CAP_BYTES, ReconcileReport, TEMP_PREFIX,
-    WriteCoalescer, WriteError, derive_filename,
+    CoalesceFire, DEFAULT_EXTENSION, FILENAME_CAP_BYTES, ReconcileReport, RenamePreview,
+    TEMP_PREFIX, WriteCoalescer, WriteError, derive_filename,
 };
 
 use std::collections::HashMap;

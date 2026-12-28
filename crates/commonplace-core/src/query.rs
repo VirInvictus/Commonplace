@@ -185,14 +185,8 @@ fn lex_with_offsets(raw: &str) -> Vec<(usize, Tok)> {
                 // case-insensitively (the manual shows tag:X and TAG:X).
                 // Take chars, not bytes: a multibyte char at the
                 // boundary must not panic the slice.
-                let next4: String = chars[i..].iter().take(4).collect();
-                if next4.len() == 4 && next4.eq_ignore_ascii_case("tag:") {
-                    i += 4;
-                    let name_start = i;
-                    while i < chars.len() && !is_word_break(chars[i]) {
-                        i += 1;
-                    }
-                    let name: String = chars[name_start..i].iter().collect();
+                if let Some((name, end)) = tag_operator(&chars[i..]) {
+                    i += end;
                     toks.push((i, Tok::TagOp(name)));
                 } else {
                     let start = i;
@@ -216,6 +210,58 @@ fn lex_with_offsets(raw: &str) -> Vec<(usize, Tok)> {
         }
     }
     toks
+}
+
+/// The `tag:name` or `tag:"two words"` that opens `chars`, with its
+/// length.
+fn tag_operator(chars: &[char]) -> Option<(String, usize)> {
+    let head: String = chars.iter().take(4).collect();
+    if !head.eq_ignore_ascii_case("tag:") {
+        return None;
+    }
+    let rest = &chars[4..];
+    if rest.first() == Some(&'"') {
+        let name: String = rest[1..].iter().take_while(|&&ch| ch != '"').collect();
+        let end = (5 + name.chars().count() + 1).min(chars.len());
+        return Some((trim_separators(&name).to_owned(), end));
+    }
+    let name: String = rest.iter().take_while(|&&ch| !is_word_break(ch)).collect();
+    let end = 4 + name.chars().count();
+    Some((name, end))
+}
+
+/// The search for one tag, quoted when the name needs it.
+pub fn tag_query(name: &str) -> String {
+    if name.chars().any(is_word_break) {
+        format!("tag:\"{}\"", name.replace('"', ""))
+    } else {
+        format!("tag:{name}")
+    }
+}
+
+/// What a search would create: its text as a title, and the tags its
+/// `tag:` operators name. Searching inside a tag creates inside it.
+pub fn creation(raw: &str) -> (String, Vec<String>) {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut title = String::new();
+    let mut tags = Vec::new();
+    let mut at = 0;
+    while at < chars.len() {
+        let boundary = at == 0 || is_word_break(chars[at - 1]);
+        match tag_operator(&chars[at..]).filter(|(name, _)| boundary && !name.is_empty()) {
+            Some((name, length)) => {
+                tags.push(name);
+                at += length;
+                // The space after an operator goes with it.
+                at += usize::from(chars.get(at) == Some(&' '));
+            }
+            None => {
+                title.push(chars[at]);
+                at += 1;
+            }
+        }
+    }
+    (title.trim().to_owned(), tags)
 }
 
 fn lex(raw: &str) -> Vec<Tok> {
@@ -450,7 +496,7 @@ impl fmt::Display for Expr {
                 if *prefix {
                     write!(f, "#{name}")
                 } else {
-                    write!(f, "tag:{name}")
+                    f.write_str(&tag_query(name))
                 }
             }
             Expr::And(items) => {
@@ -966,5 +1012,41 @@ mod tests {
             find_needles("aaab", &["aa".into(), "ab".into()]).first(),
             Some(&(0..4))
         );
+    }
+
+    #[test]
+    fn a_tag_name_with_spaces_is_quoted() {
+        let wanted = Expr::TagWord {
+            name: "black holes".into(),
+            prefix: false,
+        };
+        assert_eq!(parse("tag:\"Black holes\""), Ok(Some(wanted.clone())));
+        assert_eq!(parse("tag:\"Black holes"), Ok(Some(wanted.clone())));
+        assert_eq!(parse(&tag_query("Black holes")), Ok(Some(wanted.clone())));
+        assert_eq!(parse(&wanted.to_string()), Ok(Some(wanted)));
+        assert_eq!(tag_query("art"), "tag:art");
+        assert_eq!(parse("tag:\"\""), Err(QueryError::EmptyTagName));
+    }
+
+    #[test]
+    fn a_search_inside_a_tag_creates_inside_it() {
+        let made = |raw: &str| {
+            let (title, tags) = creation(raw);
+            format!("{title}|{}", tags.join(","))
+        };
+        for (raw, wanted) in [
+            ("Compost", "Compost|"),
+            ("tag:garden Compost heap", "Compost heap|garden"),
+            (
+                "Compost tag:\"black holes\" heap",
+                "Compost heap|black holes",
+            ),
+            ("TAG:a tag:b", "|a,b"),
+            ("vintage:red", "vintage:red|"),
+            ("tag: nothing", "tag: nothing|"),
+            ("#idea about birds", "#idea about birds|"),
+        ] {
+            assert_eq!(made(raw), wanted, "{raw:?}");
+        }
     }
 }

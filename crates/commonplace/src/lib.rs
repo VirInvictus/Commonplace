@@ -4,7 +4,9 @@
 //! `commonplace-core`; this crate owns the whole GTK stack plus the
 //! watching dependencies (spec rows 71-72).
 
+mod bookmarks;
 mod collections;
+pub mod discard;
 mod editor;
 pub mod field;
 pub mod fonts;
@@ -15,7 +17,9 @@ mod page;
 mod present;
 mod preview;
 mod preview_model;
+mod shelf;
 mod styles;
+mod tagline;
 mod theme;
 pub mod watch;
 pub mod window;

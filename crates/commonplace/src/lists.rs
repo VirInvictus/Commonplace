@@ -106,11 +106,22 @@ pub fn update(store: &gtk4::gio::ListStore, records: Vec<Record>) {
 
 type Lookup = dyn Fn(&Path) -> Option<Excerpt>;
 
+/// A row's title and tags as edited in place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edited {
+    pub path: PathBuf,
+    pub title: String,
+    pub tags: Vec<String>,
+}
+
+type Finish = dyn Fn(Option<Edited>);
+
 /// The rows on screen, which can be redrawn when a search changes
-/// what their excerpts should show.
+/// what their excerpts should show, and edited in place.
 pub struct Rows {
     bound: RefCell<Vec<gtk4::ListItem>>,
     lookup: Box<Lookup>,
+    editing: RefCell<Option<(PathBuf, gtk4::Box)>>,
 }
 
 impl Rows {
@@ -118,6 +129,7 @@ impl Rows {
         Rc::new(Self {
             bound: RefCell::default(),
             lookup: Box::new(lookup),
+            editing: RefCell::default(),
         })
     }
 
@@ -125,6 +137,116 @@ impl Rows {
         for item in self.bound.borrow().iter() {
             self.draw(item);
         }
+    }
+
+    pub fn is_editing(&self) -> bool {
+        self.editing.borrow().is_some()
+    }
+
+    /// The position of the row drawn around `widget`.
+    pub fn position_at(&self, widget: &gtk4::Widget) -> Option<u32> {
+        self.bound
+            .borrow()
+            .iter()
+            .find(|item| {
+                item.child().is_some_and(|row| {
+                    widget == &row || widget.is_ancestor(&row) || row.is_ancestor(widget)
+                })
+            })
+            .map(gtk4::ListItem::position)
+    }
+
+    /// Turn a row on screen into two fields, title and tags. Return
+    /// keeps the changes; Escape or leaving the row does not.
+    pub fn edit(
+        self: &Rc<Self>,
+        path: &Path,
+        title: &str,
+        tags: &[String],
+        finish: impl Fn(Option<Edited>) + 'static,
+    ) -> bool {
+        self.stop_editing();
+        let row = self.bound.borrow().iter().find_map(|item| {
+            let node = item.item().and_downcast::<NoteNode>()?;
+            (node.path() == path).then(|| item.child()).flatten()
+        });
+        let Some(row) = row.and_downcast::<gtk4::Box>() else {
+            return false;
+        };
+        let field = |text: &str, hint: &str| {
+            gtk4::Entry::builder()
+                .text(text)
+                .placeholder_text(hint)
+                .build()
+        };
+        let title = field(title, "Title");
+        title.add_css_class("cp-row-title");
+        let tags = field(&tags.join(", "), "Tags, separated by commas");
+        let fields = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
+        fields.add_css_class("cp-row-edit");
+        fields.append(&title);
+        fields.append(&tags);
+        let finish: Rc<Finish> = Rc::new(finish);
+        let rows = Rc::downgrade(self);
+        let done = {
+            let path = path.to_owned();
+            let (title, tags) = (title.downgrade(), tags.downgrade());
+            Rc::new(move |keep: bool| {
+                let Some(rows) = rows.upgrade() else { return };
+                let read = title.upgrade().zip(tags.upgrade());
+                let edited = read.filter(|_| keep).map(|(title, tags)| Edited {
+                    path: path.clone(),
+                    title: title.text().trim().to_owned(),
+                    tags: tags.text().split(',').map(str::to_owned).collect(),
+                });
+                // Leaving the row and pressing Return both end here;
+                // only the first counts.
+                if rows.stop_editing() {
+                    finish(edited);
+                }
+            })
+        };
+        for entry in [&title, &tags] {
+            let done = done.clone();
+            entry.connect_activate(move |_| done(true));
+        }
+        let keys = gtk4::EventControllerKey::new();
+        keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        let cancel = done.clone();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if key == gtk4::gdk::Key::Escape {
+                cancel(false);
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        fields.add_controller(keys);
+        let focus = gtk4::EventControllerFocus::new();
+        focus.connect_leave(move |_| {
+            let done = done.clone();
+            glib::idle_add_local_once(move || done(false));
+        });
+        fields.add_controller(focus);
+
+        show_text(&row, false);
+        row.append(&fields);
+        *self.editing.borrow_mut() = Some((path.to_owned(), fields));
+        title.grab_focus();
+        title.select_region(0, -1);
+        true
+    }
+
+    /// Put an edited row back. False when none was.
+    pub fn stop_editing(&self) -> bool {
+        let Some((_, fields)) = self.editing.borrow_mut().take() else {
+            return false;
+        };
+        if let Some(row) = fields.parent().and_downcast::<gtk4::Box>() {
+            row.remove(&fields);
+            show_text(&row, true);
+        }
+        self.refresh();
+        true
     }
 
     pub fn factory(self: &Rc<Self>) -> gtk4::SignalListItemFactory {
@@ -144,8 +266,17 @@ impl Rows {
         });
         let rows = Rc::downgrade(self);
         factory.connect_unbind(move |_, item| {
+            let item = item.downcast_ref::<gtk4::ListItem>().expect("a list item");
             if let Some(rows) = rows.upgrade() {
                 rows.bound.borrow_mut().retain(|bound| bound != item);
+                let edited = rows
+                    .editing
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|(_, fields)| fields.parent() == item.child());
+                if edited {
+                    rows.stop_editing();
+                }
             }
         });
         factory
@@ -156,6 +287,10 @@ impl Rows {
             return;
         };
         let head = row.first_child().expect("a title line");
+        let text = head
+            .next_sibling()
+            .and_downcast::<gtk4::Label>()
+            .expect("an excerpt");
         let title = head
             .first_child()
             .and_downcast::<gtk4::Label>()
@@ -164,15 +299,12 @@ impl Rows {
             .last_child()
             .and_downcast::<gtk4::Label>()
             .expect("a date");
-        let text = row
-            .last_child()
-            .and_downcast::<gtk4::Label>()
-            .expect("an excerpt");
         let record = node.record();
         title.set_markup(&title_markup(record));
         date.set_text(&present::when(record.stamp));
         let shown = (self.lookup)(&record.path).unwrap_or_default();
-        text.set_visible(!shown.text.is_empty());
+        let edited = text.next_sibling().is_some();
+        text.set_visible(!shown.text.is_empty() && !edited);
         text.set_text(&shown.text);
         let marks = pango::AttrList::new();
         for range in shown.found {
@@ -182,6 +314,14 @@ impl Rows {
             marks.insert(bold);
         }
         text.set_attributes(Some(&marks));
+    }
+}
+
+fn show_text(row: &gtk4::Box, shown: bool) {
+    let mut child = row.first_child();
+    while let Some(part) = child {
+        part.set_visible(shown);
+        child = part.next_sibling();
     }
 }
 

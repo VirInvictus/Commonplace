@@ -2,6 +2,38 @@
 
 Newest first.
 
+## v0.10.0 (2026-12-27): Tag, bookmark, rename, and trace notes
+
+- Add a shelf at the left with bookmarks, saved searches, and every
+  tag with its count. F9 or Ctrl+0 shows it. Click a tag to see its
+  notes, and Ctrl+click to combine tags with the search.
+- Show a note's tags under the page. Ctrl+Shift+T adds one, with known
+  tags offered as you type. With several notes selected, a tag goes to
+  all of them, and tags only some of them have are dimmed.
+- Rename a note and edit its tags in its row with Ctrl+R or F2. When
+  other notes link to it, a dialog first lists the links that will
+  follow and the ones that cannot. If the links change while it is
+  open, it asks again.
+- Select several notes with Shift or Ctrl. Delete in the list, or
+  Ctrl+Shift+Backspace anywhere, moves them to the desktop's Trash,
+  with an Undo button beside the word count.
+- Bookmark a note with the search that found it (Ctrl+Shift+D) and
+  open it with Ctrl+1 to 9. Ctrl+Shift+0 to 9 runs a saved search. The
+  CLI reads the same searches.
+- Follow a `[[link]]` with Ctrl+click as well as Ctrl+Return. The note
+  opens itself and Alt+Left comes back. A link to an existing note no
+  longer leads to a second one, and a new title waits for Return.
+- Right-click a note for its commands. Return in the list opens the
+  page.
+- Read tags written as YAML lists, find tags of several words with
+  `tag:"two words"`, and leave `#` signs in code and web addresses
+  alone.
+- Create a note from inside a tag search with that tag on it.
+- Keep Alt+Left from moving words around in a note.
+- Return a cleared search to the top of the list, and drop a completed
+  title from the field when another note is picked.
+- Keep the caret and undo steps when an open note changes on disk.
+
 ## v0.9.0 (2026-12-27): Give notes a typeset page and fix dark mode
 
 - Set notes in Source Serif 4 on a centered column. The first line is

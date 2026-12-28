@@ -634,13 +634,16 @@ Phase 9 store [CP]**. Keymap sources: the complete verified tables
 in contract §1 and §2; keep Cmd-R = rename (no refresh-preview
 binding: live preview needs none) [CP].
 
-- [ ] tag sidebar + tag-token chips + multi-note apply
-- [ ] in-row title/tag editing (Phase 10's DECISION pays here)
-- [ ] Show definite backlinks and ambiguous candidate paths before
+- [x] tag sidebar + tag-token chips + multi-note apply (the shelf and
+      the tag line)
+- [x] in-row title/tag editing, with the `return_renames` key; its
+      switch comes with the preferences in Phase 19
+- [x] Show definite backlinks and ambiguous candidate paths before
       a rename. Revalidate before applying the v0.6.4 rewrite rules.
-- [ ] bookmarks/snapback
-- [ ] saved searches on hotkey slots
-- [ ] docs carried: spec rows, patchnotes entry
+- [x] bookmarks/snapback
+- [x] saved searches on hotkey slots
+- [x] move to the Trash with undo (the app half of Phase 4's boundary)
+- [x] docs carried: spec rows, patchnotes entry
 
 ## Phase 18: App: URL scheme + deep linking + single instance
 
@@ -872,7 +875,7 @@ last three batches into five and added the design pass that leads them.
 | v0.7.0 | 12-14 | Editable pane, guarded autosave, and Markdown editing shortcuts (shipped 2026-12-27) |
 | v0.8.0 | 15-16 | Live preview, offline rendering assets, and collections (shipped 2026-12-27) |
 | v0.9.0 | 16A | the typeset page: a design pass over the window, list, editor, and preview, with the bugs it uncovered (shipped 2026-12-27) |
-| v0.10.0 | 17 | tags UI, bookmarks, row editing, backlinks before a rename |
+| v0.10.0 | 17 | tags UI, bookmarks, row editing, backlinks before a rename, the Trash (shipped 2026-12-27) |
 | v0.11.0 | 18-19 | the URL scheme, preferences + theming; **M2 fires here** |
 | v0.12.0 | 20-21 | hardening (sync-safety, perf gates into CI) + importers |
 | v0.13.0 | 22-23 | the encryption gate answered (defer past 1.0) + packaging (desktop, metainfo, Flatpak, `release.yml`) |
@@ -898,7 +901,7 @@ cut, verbatim tag messages).
 | Link rewriting on rename | 4, 5 | Shipped in v0.3.0. v0.6.4 (2026-12-27) limits rewrites to links with a unique old and new target. Ambiguous transclusions stay literal. (#9) |
 | `Title:` metadata overrides displayed title, first line is filename source | 5 | decided (2026-11-17, confirmed in spec row 53; the fallback is the row-3 rule, which for a metadata-titled note yields nvALT's literal `Title: Foo`, pinned as the compatibility fixture per formats §1.7) |
 | Renderer: comrak behind core trait (1.0.0 on 2026-11-17) | 6 | decided (2026-11-20, crates §1: pinned `=1.0.0`, MSRV 1.89 inside stable CI; alternatives recorded: pulldown-cmark 0.13.6, libMultiMarkdown FFI). Wikilinks un-parsed by the renderer so needs-wiki detection fires (Apex parity); math dollars on. Wiring lands in the CLI crate now (export consumes it); the app crate joined in Phase 15 with raw HTML scrubbed |
-| List widget: GtkListView + SingleSelection (house §Q3; no ColumnView anywhere in house) | 10 | decided (roadmap, house evidence) |
+| List widget: GtkListView + SingleSelection, MultiSelection since v0.10.0 (house §Q3; no ColumnView anywhere in house) | 10 | decided (roadmap, house evidence) |
 | File watching: notify 8.x + debouncer-full in app crate, reconcile keys on path + re-stat | 10 | decided (2026-11-20, crates §2: notify 8.2.2, not the 9.0 rc; debouncer-full 0.7 merges Create+Rename atomic saves; v8's single pending From can mispair interleaved renames and the Phase 4 reconcile absorbs that, reconcile stays the truth) |
 | vir-gtk dependency shape: git dep on main, Cargo.lock pins the revision | 10 | decided (2026-11-20: vir-gtk is unpublished, its README pins this consumption model itself: "consumers track main while their Cargo.lock pins the exact revision"; upgrades are explicit cargo update -p vir-gtk events) |
 | Autosave: on, debounced 350 ms | 12 | Shipped in v0.7.0. Save against the editor snapshot and keep a draft when the file changes externally. |

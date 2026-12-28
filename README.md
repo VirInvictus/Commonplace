@@ -25,8 +25,9 @@ app runs: the two-pane shell, the live list over a watched folder,
 and the one-field search machine (Phases 10-11, v0.6.0). The GTK
 editor has autosave, per-note undo, and Markdown shortcuts
 (Phases 12-14, v0.7.0). Live Markdown preview and collections shipped
-in v0.8.0, and v0.9.0 gave notes a typeset page. Tags UI, deep links,
-and preferences are ahead.
+in v0.8.0, v0.9.0 gave notes a typeset page, and v0.10.0 added tags,
+bookmarks, and renaming in the app. Deep links and preferences are
+ahead.
 
 ## What it does
 
@@ -102,6 +103,31 @@ count. Highlighting and word count pause past 300 × 1024 characters.
 Ctrl+Shift+E opens the note with `$EDITOR`. If it is unset, choose an
 editor executable. Commonplace reloads edits made by the external
 editor when the note is clean.
+
+Ctrl+click a `[[link]]`, or press Ctrl+Return inside it, to open the
+note it names. Alt+Left goes back. If no note has that title, it goes
+to the field and Return creates it.
+
+## Organizing
+
+Select several notes with Shift or Ctrl held. These commands work on
+the selection, and a right-click on a note lists them.
+
+- **Tags** sit under the page. Ctrl+Shift+T adds one: Tab takes the
+  suggestion, Return or a comma keeps what you typed. They are saved
+  as a `Tags:` line at the top of the note. `#tags` in the text count
+  too, and removing one there drops only its `#`.
+- **Rename** with Ctrl+R or F2, in the note's row. Links in other
+  notes follow. You see which ones before anything changes.
+- **Move to the Trash** with Delete in the list or Ctrl+Shift+Backspace
+  anywhere. **Undo** puts the notes back.
+
+F9 shows the shelf, with bookmarks, saved searches, and all tags.
+Ctrl+Shift+D bookmarks the open note with the search that found it, and
+Ctrl+1 to 9 opens a bookmark. A search saved from the shelf runs with
+Ctrl+Shift and its number, or with `commonplace-cli search --saved`.
+Click a tag to list its notes, or Ctrl+click to add it to the search.
+A note created from a tag search gets that tag.
 
 ## Preview and collections
 

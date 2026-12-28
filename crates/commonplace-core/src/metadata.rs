@@ -46,14 +46,26 @@ impl Metadata {
     /// The `Tags:` value split on commas, trimmed, empties dropped:
     /// nvUltra's convention (formats §1.3; not an MMD standard key).
     pub fn tags(&self) -> Vec<String> {
-        match self.get("tags") {
-            Some(value) => value
-                .split(',')
-                .map(|t| t.trim().to_owned())
-                .filter(|t| !t.is_empty())
-                .collect(),
-            None => Vec::new(),
-        }
+        let value = self.get("tags").unwrap_or_default().trim();
+        // The two YAML spellings, for notes shared with other apps.
+        let listed = value.strip_prefix('[').and_then(|v| v.strip_suffix(']'));
+        let dashed = value.strip_prefix("- ");
+        let split: Vec<&str> = match (listed, dashed) {
+            (Some(listed), _) => listed.split(',').collect(),
+            (None, Some(dashed)) => dashed.split(" - ").collect(),
+            _ => value.split(',').collect(),
+        };
+        split
+            .into_iter()
+            .map(|tag| {
+                tag.trim()
+                    .trim_matches(['"', '\''])
+                    .trim_start_matches('#')
+                    .trim()
+                    .to_owned()
+            })
+            .filter(|tag| !tag.is_empty())
+            .collect()
     }
 
     fn insert_first_wins(&mut self, key: String, value: String) {
@@ -147,13 +159,13 @@ pub(crate) fn meta_line(line: &str) -> Option<(&str, &str)> {
 
 /// Is the line a fence (`---` or longer, nothing else)? Opens YAML
 /// compatibility mode or closes a block.
-fn is_fence(line: &str) -> bool {
+pub(crate) fn is_fence(line: &str) -> bool {
     line.len() >= 3 && line.chars().all(|c| c == '-')
 }
 
 /// Is the line a `...` closer? The MMD guides accept it after a
 /// block; Commonplace pins acceptance (formats §1.6's ambiguity note).
-fn is_dot_fence(line: &str) -> bool {
+pub(crate) fn is_dot_fence(line: &str) -> bool {
     line == "..."
 }
 
@@ -211,7 +223,7 @@ fn colons_all_in_url_runs(line: &str) -> bool {
 /// Does the line continue the current value? Per the scanners
 /// (formats section 1.3): indented, containing no colon, or with
 /// every colon inside a URL/email run.
-fn continues_value(line: &str) -> bool {
+pub(crate) fn continues_value(line: &str) -> bool {
     if line.starts_with(' ') || line.starts_with('\t') {
         return true;
     }

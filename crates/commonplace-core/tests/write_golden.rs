@@ -420,6 +420,65 @@ fn links_reach_a_note_whose_title_is_a_heading() {
     assert_eq!(b, "B\nsee [[Orchard]] and [[Orchard]]");
 }
 
+/// Row 22: a rename shows the links it will change, and refuses when
+/// they are no longer the ones shown.
+#[test]
+fn a_rename_preview_is_binding() {
+    let folder = TempFolder::new("rename-preview");
+    let paper = folder.write("one.md", "Paper\nbody");
+    folder.write("Fern.md", "Plants\nbody");
+    folder.write("a.md", "A\n[[Paper]]");
+    folder.write("b.md", "B\n[[Plants]] and [[Fern]]");
+    folder.write("c.md", "Fern\nanother note by that name");
+    let mut store = load_folder(folder.path()).unwrap().store;
+    let at = |name: &str| folder.path().join(name);
+
+    let seen = store.preview_rename(&paper, "Rag Paper").unwrap();
+    assert_eq!(seen.follow, [at("a.md")]);
+    assert!(seen.unsure.is_empty() && seen.lost.is_empty());
+
+    // "Fern" is a stem of one note and the title of another.
+    let fern = store.preview_rename(&at("Fern.md"), "Trees").unwrap();
+    assert_eq!(
+        (fern.follow, fern.unsure),
+        (vec![at("b.md")], vec![at("b.md")])
+    );
+    // A title that is already taken would leave the link behind.
+    let taken = store.preview_rename(&paper, "Plants").unwrap();
+    assert_eq!((taken.follow.len(), taken.lost), (0, vec![at("a.md")]));
+
+    // Another link appears while the preview is on screen.
+    let extra = folder.write("d.md", "D\n[[Paper]]");
+    store.reconcile(folder.path()).unwrap();
+    let Err(commonplace_core::store::WriteError::LinksChanged(now)) =
+        store.rename_note_as_seen(&paper, "Rag Paper", &seen)
+    else {
+        panic!("a stale preview was applied");
+    };
+    assert_eq!(now.follow, [at("a.md"), extra.clone()]);
+    assert!(paper.exists());
+    let (note, missed) = store
+        .rename_note_as_seen(&paper, "Rag Paper", &now)
+        .unwrap();
+    assert_eq!(note.display_title(), "Rag Paper");
+    assert!(missed.is_empty());
+    assert_eq!(fs::read_to_string(extra).unwrap(), "D\n[[Rag Paper]]");
+}
+
+/// Row 22: tags save through the guarded path.
+#[test]
+fn editing_tags_refuses_a_file_that_changed() {
+    let folder = TempFolder::new("edit-tags");
+    let path = folder.write("a.md", "Title\nbody");
+    let mut store = load_folder(folder.path()).unwrap().store;
+    let note = store.edit_tags(&path, &["art".into()], &[]).unwrap();
+    assert_eq!(note.display_title(), "Title");
+    assert_eq!(store.tag_index().counts(), [("art", 1)]);
+    fs::write(&path, "changed elsewhere").unwrap();
+    assert!(store.edit_tags(&path, &["b".into()], &[]).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "changed elsewhere");
+}
+
 /// Row 65: transclusion cycles are detected, acyclic graphs are not.
 #[test]
 fn transclusion_cycles_are_detected() {

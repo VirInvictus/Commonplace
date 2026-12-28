@@ -18,9 +18,11 @@ use commonplace_core::store::Store;
 
 use crate::markdown::{self, Edit};
 use crate::page::Page;
+use crate::tagline::TagLine;
 use crate::theme::PageColors;
 
 pub const AUTOSAVE_MS: u64 = 350;
+const NOTICE_SECS: u64 = 12;
 const POSITION_PREFIX: &str = "editor-position-";
 
 /// A single GTK main-loop callback that restarts after each edit.
@@ -63,6 +65,10 @@ pub struct Editor {
     pub view: sourceview5::View,
     pub pane: gtk4::Box,
     pub recover: gtk4::Button,
+    /// Takes back what the last notice reported.
+    pub undo: gtk4::Button,
+    pub tags: Rc<TagLine>,
+    notice_wait: Debounce,
     pub page: Rc<Page>,
     blank: gtk4::Box,
     blank_title: gtk4::Label,
@@ -77,7 +83,7 @@ pub struct Editor {
 }
 
 impl Editor {
-    pub fn new(colors: &PageColors) -> Self {
+    pub fn new(colors: &PageColors, tags: Rc<TagLine>) -> Self {
         let view = sourceview5::View::new();
         view.set_wrap_mode(gtk4::WrapMode::WordChar);
         view.set_top_margin(34);
@@ -123,16 +129,24 @@ impl Editor {
         let recover = gtk4::Button::with_label("Save draft as a copy");
         recover.set_visible(false);
         let word_count = gtk4::Label::new(None);
-        word_count.set_hexpand(true);
         word_count.set_xalign(1.0);
-        word_count.set_valign(gtk4::Align::End);
+        let undo = gtk4::Button::with_label("Undo");
+        undo.add_css_class("cp-undo");
+        undo.set_visible(false);
         let status = gtk4::Label::new(None);
         status.set_wrap(true);
         status.set_xalign(0.0);
         status.set_selectable(true);
-        status.add_css_class("error");
         status.set_visible(false);
+        for button in [&recover, &undo] {
+            button.set_valign(gtk4::Align::Center);
+        }
+        tags.root.set_hexpand(true);
+        word_count.set_hexpand(true);
+        word_count.set_halign(gtk4::Align::End);
+        foot.append(&tags.root);
         foot.append(&status);
+        foot.append(&undo);
         foot.append(&recover);
         foot.append(&word_count);
         pane.append(&overlay);
@@ -141,6 +155,9 @@ impl Editor {
             view,
             pane,
             recover,
+            undo,
+            tags,
+            notice_wait: Debounce::default(),
             page,
             blank,
             blank_title,
@@ -201,22 +218,21 @@ impl Editor {
             if !doc.buffer.is_modified() {
                 doc.original = note.clone();
             }
-            let buffer = doc.buffer.clone();
-            let scroll = doc.scroll;
-            if switched {
-                self.attach_buffer(&buffer, scroll);
-            }
-            self.active = Some(note.path.clone());
-            self.view.set_editable(true);
-            self.update_word_count(&buffer);
+            self.reopen(&note.path, switched);
             return None;
         }
-        let existing = self.documents.get(&note.path);
+        if let Some(doc) = self.documents.get_mut(&note.path) {
+            // The file changed under a clean buffer. Editing the new
+            // text in keeps the caret, the scroll, and the undo steps.
+            replace_text(&doc.buffer, note.body.as_str());
+            doc.buffer.set_modified(false);
+            doc.original = note.clone();
+            self.page.style(&doc.buffer);
+            self.reopen(&note.path, switched);
+            return None;
+        }
 
-        let (caret, scroll) = existing.map_or_else(
-            || read_position(config, &note.path),
-            |doc| (doc.buffer.cursor_position(), doc.scroll),
-        );
+        let (caret, scroll) = read_position(config, &note.path);
         let buffer = self.page.buffer(note.body.as_str());
         buffer.place_cursor(&buffer.iter_at_offset(caret.min(buffer.char_count())));
         let doc = Document {
@@ -230,6 +246,39 @@ impl Editor {
         self.view.set_editable(true);
         self.update_word_count(&buffer);
         Some(buffer)
+    }
+
+    fn reopen(&mut self, path: &Path, switched: bool) {
+        let doc = &self.documents[path];
+        let (buffer, scroll) = (doc.buffer.clone(), doc.scroll);
+        if switched {
+            self.attach_buffer(&buffer, scroll);
+        }
+        self.active = Some(path.to_owned());
+        self.view.set_editable(true);
+        self.update_word_count(&buffer);
+    }
+
+    /// A note's file moved. Its open page, with the undo steps, goes
+    /// along.
+    pub fn renamed(&mut self, old: &Path, new: &Path, config: &mut Config) {
+        if let Some(doc) = self.documents.remove(old) {
+            self.documents.insert(new.to_owned(), doc);
+        }
+        if self.active.as_deref() == Some(old) {
+            self.active = Some(new.to_owned());
+        }
+        forget_position(config, old);
+    }
+
+    /// A note is gone, and so is its page.
+    pub fn forget(&mut self, path: &Path, config: &mut Config) {
+        self.documents.remove(path);
+        if self.active.as_deref() == Some(path) {
+            self.active = None;
+            self.view.set_buffer(Some(&self.scratch));
+        }
+        forget_position(config, path);
     }
 
     fn attach_buffer(&self, buffer: &sourceview5::Buffer, value: f64) {
@@ -291,9 +340,29 @@ impl Editor {
         }
     }
 
+    /// Report a problem.
     pub fn message(&self, message: &str) {
+        self.notice_wait.cancel();
+        self.undo.set_visible(false);
+        self.status.add_css_class("error");
         self.status.set_text(message);
         self.status.set_visible(!message.is_empty());
+    }
+
+    /// Say what was done, for a while, and offer to take it back.
+    pub fn notice(&self, message: &str, undo: bool) {
+        self.message(message);
+        self.status.remove_css_class("error");
+        self.undo.set_visible(undo);
+        let (status, button) = (self.status.clone(), self.undo.clone());
+        let message = message.to_owned();
+        self.notice_wait
+            .schedule(Duration::from_secs(NOTICE_SECS), move || {
+                button.set_visible(false);
+                if status.text() == message {
+                    status.set_visible(false);
+                }
+            });
     }
 
     /// Flush all dirty buffers. Each write uses the snapshot taken
@@ -317,14 +386,19 @@ impl Editor {
                 }
                 Err(error) => {
                     saved = false;
+                    self.status.add_css_class("error");
                     self.status
                         .set_text(&format!("Draft kept for {}. {error}", path.display()));
                     self.failed = Some(path.clone());
                 }
             }
         }
+        // A saved draft clears the warning about it and nothing else.
+        if !saved || self.recover.is_visible() {
+            self.undo.set_visible(false);
+            self.status.set_visible(!saved);
+        }
         self.recover.set_visible(!saved);
-        self.status.set_visible(!saved);
         saved
     }
 
@@ -362,6 +436,38 @@ fn position_key(path: &Path) -> String {
         let _ = write!(key, "{byte:02x}");
     }
     key
+}
+
+fn forget_position(config: &mut Config, path: &Path) {
+    let key = position_key(path);
+    config.extra_keys.retain(|(name, _)| *name != key);
+}
+
+/// Change a buffer's text by replacing only the part that differs.
+fn replace_text(buffer: &sourceview5::Buffer, new: &str) {
+    let old = buffer_text(buffer);
+    let head = old.chars().zip(new.chars()).take_while(|(a, b)| a == b);
+    let head = head.count();
+    let (old_length, new_length) = (old.chars().count(), new.chars().count());
+    let most = old_length.min(new_length) - head;
+    let tail = old
+        .chars()
+        .rev()
+        .zip(new.chars().rev())
+        .take(most)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let changed: String = new
+        .chars()
+        .skip(head)
+        .take(new_length - head - tail)
+        .collect();
+    buffer.begin_user_action();
+    let mut start = buffer.iter_at_offset(head as i32);
+    let mut end = buffer.iter_at_offset((old_length - tail) as i32);
+    buffer.delete(&mut start, &mut end);
+    buffer.insert(&mut start, &changed);
+    buffer.end_user_action();
 }
 
 fn read_position(config: &Config, path: &Path) -> (i32, f64) {
@@ -465,6 +571,8 @@ pub fn wire_editing(
     titles: impl Fn() -> Vec<String> + 'static,
     follow: impl Fn(&str) + 'static,
 ) {
+    let follow = Rc::new(follow);
+    let follow_click = follow.clone();
     let history = RefCell::new(Vec::<Range<usize>>::new());
     let last = RefCell::new(None::<(gtk4::TextBuffer, Range<usize>)>);
     let timer = Debounce::default();
@@ -646,7 +754,18 @@ pub fn wire_editing(
         if let Some(iter) = view.iter_at_location(x, y) {
             let buffer = view.buffer();
             let text = buffer_text(&buffer);
-            if let Some(edit) = markdown::task_at(&text, byte_offset(&text, iter.offset()), true) {
+            let at = byte_offset(&text, iter.offset());
+            if gesture
+                .current_event_state()
+                .contains(ModifierType::CONTROL_MASK)
+            {
+                if let Some(target) = markdown::wiki_at(&text, at) {
+                    gesture.set_state(gtk4::EventSequenceState::Claimed);
+                    follow_click(target);
+                }
+                return;
+            }
+            if let Some(edit) = markdown::task_at(&text, at, true) {
                 apply(&buffer, text, edit);
                 gesture.set_state(gtk4::EventSequenceState::Claimed);
             }

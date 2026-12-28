@@ -15,8 +15,8 @@ Phases 1-11, tested and benchmarked; v0.4.0 shipped the render
 boundary and export core, v0.5.0 the CLI arc and M1, v0.6.0 the app
 shell and the search-field state machine). v0.7.0 ships the editor
 arc (Phases 12-14), v0.8.0 ships preview and collections
-(Phases 15-16), and v0.9.0 the typeset page (Phase 16A). The
-contract lives in `spec.md`; the phase plan in `roadmap.md`. Read
+(Phases 15-16), v0.9.0 the typeset page (Phase 16A), and v0.10.0
+tags, bookmarks, and row editing (Phase 17). The contract lives in `spec.md`; the phase plan in `roadmap.md`. Read
 both before any code change.
 
 ## Layout
@@ -29,7 +29,11 @@ both before any code change.
   by `vir-gtk`). The editor uses GtkSourceView 5 and preview uses WebKitGTK 6.0.
   Kanagawa Dragon. `styles.rs` decides what each stretch of a note is
   (headless), `page.rs` sets it in type, `theme.rs` and
-  `assets/app.css` hold the colors, `present.rs` the list text. The
+  `assets/app.css` hold the colors, `present.rs` the list text.
+  `field.rs` is the search-field state machine (GTK-free).
+  `window.rs` owns the state; `window/notes.rs` holds the commands
+  that act on notes, `shelf.rs` and `tagline.rs` the widgets that ask
+  for them, `discard.rs` the Trash. The
   bundled Source Serif 4 is under `assets/fonts/` with its OFL text;
   the WOFF2 copies for the preview are the same files recompressed.
 - `crates/commonplace-cli/`: the scriptable half. Arg parsing is stdlib
@@ -84,7 +88,7 @@ Every roadmap phase runs the same loop, in this order:
 
 - Build: `cargo build`
 - Test: `cargo test` (core store, write, query, and search suites;
-  CLI golden and subprocess tests; GTK app field and watcher tests;
+  CLI golden and subprocess tests; GTK app field, watcher, and Trash tests;
   two opt-in core benchmarks)
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings`
 - Format: `cargo fmt --all`

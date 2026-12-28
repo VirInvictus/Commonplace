@@ -11,6 +11,8 @@ const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("Up  Down", "Move through the list"),
             ("Tab", "Go to the page"),
             ("Esc", "Clear and start over"),
+            ("Ctrl D", "Deselect, keep the search"),
+            ("Alt Left", "Back to where a link was followed"),
         ],
     ),
     (
@@ -19,7 +21,7 @@ const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl B  I  Y", "Bold, italic, struck out"),
             ("Ctrl Alt K", "Make a link"),
             ("Ctrl Shift L", "Link to another note"),
-            ("Ctrl Return", "Follow the link under the cursor"),
+            ("Ctrl Return or Ctrl click", "Follow a link"),
             ("Ctrl Alt T", "Tick the task"),
             ("Ctrl Alt L", "Change the list marker"),
             ("Ctrl Alt [  ]", "Larger or smaller heading"),
@@ -30,8 +32,21 @@ const KEYS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "Organize",
+        &[
+            ("Ctrl R", "Rename in the list"),
+            ("Ctrl Shift T", "Add tags"),
+            ("Ctrl Shift D", "Bookmark, or remove the bookmark"),
+            ("Ctrl 1 to 9", "Open a bookmark"),
+            ("Ctrl Shift 0 to 9", "Run a saved search"),
+            ("Delete in the list", "Move to the trash"),
+            ("Ctrl Shift Backspace", "Move to the trash from anywhere"),
+        ],
+    ),
+    (
         "Window",
         &[
+            ("F9", "Tags and bookmarks"),
             ("Ctrl Alt P", "Live preview"),
             ("Ctrl Shift K", "Word count"),
             ("Ctrl Shift E", "Open in another editor"),

@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use commonplace_core::fold::fold;
 use commonplace_core::metadata::{parse_metadata, text_offset};
+use commonplace_core::tags::inline_tag_ranges;
 
 use crate::markdown;
 
@@ -237,6 +238,7 @@ const EMPHASIS: [(&str, Style); 5] = [
 ];
 
 fn inline(text: &str, base: usize, spans: &mut Vec<(Range<usize>, Style)>) {
+    let tags = inline_tag_ranges(text);
     let mut at = 0;
     // Closing marks already claimed by an opener further left.
     let mut closers: Vec<(usize, usize)> = Vec::new();
@@ -312,15 +314,12 @@ fn inline(text: &str, base: usize, spans: &mut Vec<(Range<usize>, Style)>) {
             at += end;
             continue;
         }
-        if ch == '#' && before.is_none_or(|ch| !ch.is_alphanumeric()) {
-            let length = rest[1..]
-                .find(|ch: char| !(ch.is_alphanumeric() || matches!(ch, '-' | '_')))
-                .unwrap_or(rest.len() - 1);
-            if rest[1..].starts_with(char::is_alphanumeric) {
-                push(at..at + 1 + length, Style::Tag);
-                at += 1 + length;
-                continue;
-            }
+        if ch == '#'
+            && let Some(tag) = tags.iter().find(|tag| tag.start == at)
+        {
+            push(tag.clone(), Style::Tag);
+            at = tag.end;
+            continue;
         }
         if let Some((open, style, end)) = CRITIC.iter().find_map(|&(open, close, style)| {
             let inner = rest.strip_prefix(open)?;

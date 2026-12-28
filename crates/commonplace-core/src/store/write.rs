@@ -40,6 +40,9 @@ pub enum WriteError {
     /// A rename to an empty (or whitespace-only) title: upstream
     /// rejects it in `_setTitleString:` (`NoteObject.m:793-795`).
     EmptyTitle,
+    /// The links a rename was going to change are not the ones the
+    /// caller was shown.
+    LinksChanged(Box<RenamePreview>),
     /// The underlying filesystem refused.
     Io { path: PathBuf, source: io::Error },
 }
@@ -51,6 +54,9 @@ impl fmt::Display for WriteError {
                 write!(f, "no note loaded at {}", path.display())
             }
             WriteError::EmptyTitle => write!(f, "a note title cannot be empty"),
+            WriteError::LinksChanged(_) => {
+                write!(f, "the links to this note changed before the rename")
+            }
             WriteError::Io { path, source } => {
                 write!(f, "{}: {}", path.display(), source)
             }
@@ -65,6 +71,33 @@ impl std::error::Error for WriteError {
             _ => None,
         }
     }
+}
+
+/// What a rename does to the notes that link to the renamed one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RenamePreview {
+    /// Notes whose links will be rewritten to the new title.
+    pub follow: Vec<PathBuf>,
+    /// Notes with a link that could mean this note or another one.
+    /// Those links stay as written.
+    pub unsure: Vec<PathBuf>,
+    /// Notes whose link reaches this note now and will not after the
+    /// rename, because the new title is ambiguous or cannot be linked.
+    pub lost: Vec<PathBuf>,
+}
+
+impl RenamePreview {
+    pub fn is_empty(&self) -> bool {
+        self.follow.is_empty() && self.unsure.is_empty() && self.lost.is_empty()
+    }
+}
+
+struct RenamePlan {
+    index: usize,
+    renamed: Note,
+    /// Every note whose links follow, with its new body.
+    inbound: Vec<(PathBuf, String)>,
+    preview: RenamePreview,
 }
 
 /// Truncate a title stem to the byte cap minus the reserve, at a char
@@ -119,6 +152,36 @@ impl Store {
     /// during the write. Inbound links follow only when both their
     /// old labels and the new label uniquely identify the same note.
     pub fn rename_note(&mut self, path: &Path, new_title: &str) -> Result<Note, WriteError> {
+        let plan = self.plan_rename(path, new_title)?;
+        self.apply_rename(plan).map(|(note, _)| note)
+    }
+
+    /// Show what [`Self::rename_note`] would do to links, against the
+    /// files as they are now.
+    pub fn preview_rename(
+        &self,
+        path: &Path,
+        new_title: &str,
+    ) -> Result<RenamePreview, WriteError> {
+        Ok(self.plan_rename(path, new_title)?.preview)
+    }
+
+    /// Rename only if the links are still the ones `seen` lists. Also
+    /// returns the notes whose links could not be updated.
+    pub fn rename_note_as_seen(
+        &mut self,
+        path: &Path,
+        new_title: &str,
+        seen: &RenamePreview,
+    ) -> Result<(Note, Vec<PathBuf>), WriteError> {
+        let plan = self.plan_rename(path, new_title)?;
+        if plan.preview != *seen {
+            return Err(WriteError::LinksChanged(Box::new(plan.preview)));
+        }
+        self.apply_rename(plan)
+    }
+
+    fn plan_rename(&self, path: &Path, new_title: &str) -> Result<RenamePlan, WriteError> {
         if new_title.trim().is_empty() {
             return Err(WriteError::EmptyTitle);
         }
@@ -129,7 +192,12 @@ impl Store {
             })?;
         let original = &self.notes[index];
         if new_title == original.display_title() {
-            return Ok(original.clone());
+            return Ok(RenamePlan {
+                index,
+                renamed: original.clone(),
+                inbound: Vec::new(),
+                preview: RenamePreview::default(),
+            });
         }
         let source_error = |source| WriteError::Io {
             path: path.to_owned(),
@@ -198,7 +266,42 @@ impl Store {
             }
         }
 
-        write_renamed_note(original, &renamed)?;
+        let links = self.link_index();
+        let backlinks = links.backlinks_for(index);
+        let paths = |sources: &[usize]| {
+            sources
+                .iter()
+                .filter(|&&source| source != index)
+                .map(|&source| self.notes[source].path.clone())
+                .collect::<Vec<_>>()
+        };
+        let follow: Vec<PathBuf> = inbound.iter().map(|(path, _)| path.clone()).collect();
+        let mut lost = paths(backlinks.definite);
+        lost.retain(|path| !follow.contains(path));
+        let preview = RenamePreview {
+            unsure: paths(backlinks.candidates),
+            follow,
+            lost,
+        };
+        Ok(RenamePlan {
+            index,
+            renamed,
+            inbound,
+            preview,
+        })
+    }
+
+    fn apply_rename(&mut self, plan: RenamePlan) -> Result<(Note, Vec<PathBuf>), WriteError> {
+        let RenamePlan {
+            index,
+            mut renamed,
+            inbound,
+            ..
+        } = plan;
+        if renamed == self.notes[index] {
+            return Ok((renamed, Vec::new()));
+        }
+        write_renamed_note(&self.notes[index], &renamed)?;
         if let Ok(meta) = fs::metadata(&renamed.path) {
             renamed.mtime = meta.modified().unwrap_or(renamed.mtime);
             renamed.created = meta.created().unwrap_or(renamed.created);
@@ -209,12 +312,37 @@ impl Store {
 
         // Referrer updates are best effort. In particular, an edit
         // made outside this store takes precedence over a link rewrite.
+        let mut missed = Vec::new();
         for (path, body) in inbound {
-            if let Some(note) = self.find_by_path(&path).cloned() {
-                let _ = self.save_note_if_unchanged(&note, &body);
+            let saved = self
+                .find_by_path(&path)
+                .cloned()
+                .is_some_and(|note| self.save_note_if_unchanged(&note, &body).is_ok());
+            if !saved {
+                missed.push(path);
             }
         }
-        Ok(renamed)
+        Ok((renamed, missed))
+    }
+
+    /// Add and remove tags on one note (see [`crate::tags::edit_tags`]),
+    /// unless its file changed since it was loaded.
+    pub fn edit_tags(
+        &mut self,
+        path: &Path,
+        add: &[String],
+        remove: &[String],
+    ) -> Result<Note, WriteError> {
+        let Some(note) = self.find_by_path(path).cloned() else {
+            return Err(WriteError::NoteNotFound {
+                path: path.to_owned(),
+            });
+        };
+        let body = crate::tags::edit_tags(note.body.as_str(), add, remove);
+        if body == note.body.as_str() {
+            return Ok(note);
+        }
+        self.save_note_if_unchanged(&note, &body)
     }
 
     /// Delete a note through the injected removal sink: the engine

@@ -70,6 +70,48 @@ textview.cp-page text selection { background-color: alpha(@RUBRIC@, 0.28); color
 .cp-foot label { color: @DIM@; font-size: 12px; font-feature-settings: "tnum"; }
 .cp-foot label.error { color: %ERR%; }
 
+/* The tag line. */
+.cp-foot { min-height: 26px; }
+.cp-tags button { background: none; border: none; min-height: 20px; }
+.cp-chip > button:first-child { padding: 1px 0 1px 4px; }
+.cp-chip > button:first-child label { color: @RUBRIC@; font-family: "@SERIF@", serif; font-size: 14px; }
+.cp-chip > button:first-child:hover label { text-decoration: underline; }
+.cp-chip.partial { opacity: 0.5; }
+.cp-chip.partial:hover { opacity: 1; }
+.cp-drop { background: none; border: none; min-height: 16px; min-width: 14px; padding: 0 2px; color: @DIM@; -gtk-icon-size: 11px; opacity: 0; }
+.cp-chip:hover .cp-drop, .cp-shelf row:hover .cp-drop, .cp-drop:focus { opacity: 1; }
+.cp-drop:hover { color: @RUBRIC@; }
+.cp-tags entry, .cp-tags entry:focus-within { background: none; border: none; outline: none; box-shadow: none; min-height: 22px; padding: 0 4px; font-family: "@SERIF@", serif; font-size: 14px; }
+.cp-tags entry > text > placeholder { color: @DIM@; font-style: italic; }
+.cp-tags entry:focus-within { border-bottom: 1px solid @RUBRIC@; }
+popover.cp-offer > contents { padding: 4px 0; background-color: %BG_CARD%; border: 1px solid %GRID%; }
+popover.cp-offer list { background: none; }
+popover.cp-offer row { padding: 3px 14px; background: none; }
+popover.cp-offer row:hover, popover.cp-offer row:selected { background-color: %BG_RAISED%; }
+popover.cp-offer row label { font-family: "@SERIF@", serif; font-size: 14px; color: @TEXT@; }
+.cp-undo { padding: 0 8px; min-height: 22px; }
+
+/* The shelf: bookmarks, searches, tags. */
+.cp-shelf, .cp-shelf list { background-color: %BG_WINDOW%; }
+.cp-shelf { border-right: 1px solid %GRID%; }
+.cp-shelf row { padding: 3px 12px 3px 15px; border-left: 3px solid transparent; background: none; outline: none; }
+.cp-shelf row label { font-family: "@SERIF@", serif; font-size: 15px; color: @TEXT@; }
+.cp-shelf row.activatable:hover { background-color: alpha(%BG_RAISED%, 0.55); }
+.cp-shelf row.activatable:focus-visible { background-color: %BG_RAISED%; }
+.cp-shelf row.on { background-color: %BG_RAISED%; border-left-color: @RUBRIC@; }
+.cp-shelf row .cp-aside { font-family: inherit; font-size: 12px; color: @DIM@; font-feature-settings: "tnum"; }
+.cp-shelf row.cp-shelf-head { padding: 16px 12px 4px 18px; }
+.cp-shelf row.cp-shelf-head:first-child { padding-top: 9px; }
+.cp-shelf row.cp-shelf-head label { font-family: inherit; font-size: 12px; color: @DIM@; }
+.cp-shelf row.cp-shelf-hint { padding-left: 18px; }
+.cp-shelf row.cp-shelf-hint label { font-family: inherit; font-size: 12px; font-style: italic; color: @DIM@; }
+
+/* A row being edited, and the rename dialog. */
+.cp-row-edit entry { min-height: 28px; padding: 0 6px; background-color: %BG_VIEW%; }
+.cp-dialog-title { font-family: "@SERIF@", serif; font-size: 20px; font-weight: 600; color: @TEXT@; }
+.cp-dialog-text { color: @DIM@; font-size: 13px; }
+.cp-dialog-note { font-family: "@SERIF@", serif; font-size: 15px; color: @TEXT@; padding-left: 14px; }
+
 window.commonplace paned > separator { background-color: %GRID%; min-width: 1px; }
 
 /* Menus and dialogs. */

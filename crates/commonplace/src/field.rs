@@ -7,6 +7,7 @@
 //! completion see the same rows the list shows.
 
 use commonplace_core::fold::fold;
+use commonplace_core::query::creation;
 
 /// One row of the current filtered view: identity plus display data.
 /// The shell rebuilds these after each refilter.
@@ -37,8 +38,9 @@ pub enum Action {
     /// Move keyboard focus.
     Focus(Focus),
     /// Create a note titled with the field text and focus its body
-    /// (AC:2149-2171, the create side of search-as-create).
-    CreateNote { title: String },
+    /// (AC:2149-2171, the create side of search-as-create). The tags
+    /// are the ones the search was inside of.
+    CreateNote { title: String, tags: Vec<String> },
     /// Edit (focus the editor body of) the selected note
     /// (AC:2121-2126, the edit side of Return).
     EditNote { path: String },
@@ -53,8 +55,8 @@ pub enum Focus {
 }
 
 /// A followed-link bookmark (map §1.7, `NoteBookmark` h:24-41): a
-/// note plus the search string that led to it. Pushed by URL-scheme
-/// routes (Phase 18), popped by the snapback button, and lazily
+/// note plus the search string that led to it. Pushed by every route
+/// ([`FieldModel::open`]), popped by the snapback button, and lazily
 /// cleared after any typed search (upstream schedules
 /// `clearFollowedLinks` after every `setSnapbackString:`,
 /// DualField.m:337-338).
@@ -281,11 +283,14 @@ impl FieldModel {
                 ]
             }
             None => {
-                let title = self.typed_text.trim().to_owned();
+                let (title, tags) = creation(&self.typed_text);
                 if title.is_empty() {
                     return Vec::new();
                 }
-                vec![Action::CreateNote { title }, Action::Focus(Focus::Editor)]
+                vec![
+                    Action::CreateNote { title, tags },
+                    Action::Focus(Focus::Editor),
+                ]
             }
         }
     }
@@ -417,13 +422,21 @@ impl FieldModel {
 
     /// The shell reports a selection change NOT driven by the model
     /// (a click in the list). The field keeps its typed text
-    /// (delta §1 3.0.39); the snapback records the route.
+    /// (delta §1 3.0.39), without an ending completed for another
+    /// note; the snapback records the route.
     pub fn on_external_selection(&mut self, position: Option<usize>) -> Vec<Action> {
         self.selected = position;
         let mut actions = Vec::new();
         if let Some(position) = position {
             if let Some(row) = self.view.get(position) {
                 self.current = Some(row.path.clone());
+                if self.text != self.typed_text && self.text != row.title {
+                    self.text = self.typed_text.clone();
+                    actions.push(Action::SetText {
+                        text: self.text.clone(),
+                        select: None,
+                    });
+                }
                 // Selection by filtering captures the typed search
                 // (m:1837-1838: not from typing itself, not a create).
                 let typed = self.typed_text.clone();
@@ -446,11 +459,11 @@ impl FieldModel {
         if self.selected.is_some() {
             return Vec::new();
         }
-        let title = self.typed_text.trim().to_owned();
+        let (title, tags) = creation(&self.typed_text);
         if title.is_empty() {
             return Vec::new();
         }
-        vec![Action::CreateNote { title }]
+        vec![Action::CreateNote { title, tags }]
     }
 
     /// A link route pushes the pre-navigation state
@@ -458,34 +471,83 @@ impl FieldModel {
     /// search string, taken BEFORE the route navigates away).
     pub fn push_followed_link(&mut self) {
         self.followed_links.push(Snapback {
-            query: self.text.clone(),
+            query: self.typed_text.clone(),
             path: self.current.clone(),
         });
+    }
+
+    /// Go to a search, and to a note in it, keeping the way back.
+    pub fn open(&mut self, query: &str, path: Option<String>) -> Vec<Action> {
+        self.push_followed_link();
+        self.go(Snapback {
+            query: query.to_owned(),
+            path,
+        })
+    }
+
+    /// The same without a way back, to correct a route just taken.
+    pub fn show(&mut self, query: &str, path: Option<String>) -> Vec<Action> {
+        self.go(Snapback {
+            query: query.to_owned(),
+            path,
+        })
+    }
+
+    /// The title Return would give a new note.
+    pub fn new_title(&self) -> String {
+        creation(&self.typed_text).0
+    }
+
+    fn go(&mut self, place: Snapback) -> Vec<Action> {
+        self.text = place.query.clone();
+        self.typed_text = place.query.clone();
+        self.current = place.path.clone();
+        self.selected = None;
+        self.snapback_string = None;
+        self.deleting = false;
+        self.typing = false;
+        self.cleared = place.path.is_none();
+        self.restore_pending = place.path.is_some();
+        vec![
+            Action::SelectRow(None),
+            Action::SetText {
+                text: place.query.clone(),
+                select: None,
+            },
+            Action::Refilter,
+            Action::SaveRestore {
+                query: place.query,
+                path: place.path.clone(),
+            },
+            match place.path {
+                Some(path) => Action::EditNote { path },
+                None => Action::Focus(Focus::Field),
+            },
+        ]
+    }
+
+    /// A note's file moved; everything that remembers it follows.
+    pub fn renamed(&mut self, old: &str, new: &str) {
+        let remembered = self
+            .followed_links
+            .iter_mut()
+            .map(|place| &mut place.path)
+            .chain([&mut self.current])
+            .flatten()
+            .chain(self.view.iter_mut().map(|row| &mut row.path));
+        for path in remembered.filter(|path| *path == old) {
+            *path = new.to_owned();
+        }
     }
 
     /// The snapback button (DualField.m:376-382): pop the followed
     /// links when any exist, else deselect all. The link pop restores
     /// the bookmarked search + note.
     pub fn snapback_button(&mut self) -> Vec<Action> {
-        let Some(bookmark) = self.followed_links.pop() else {
-            return self.on_deselect();
-        };
-        self.text = bookmark.query.clone();
-        self.typed_text = bookmark.query.clone();
-        self.current = bookmark.path.clone();
-        let mut actions = vec![
-            Action::SetText {
-                text: bookmark.query,
-                select: None,
-            },
-            Action::Refilter,
-        ];
-        if let Some(path) = &bookmark.path {
-            actions.push(Action::EditNote { path: path.clone() });
-        } else {
-            actions.push(Action::SelectRow(None));
+        match self.followed_links.pop() {
+            Some(place) => self.go(place),
+            None => self.on_deselect(),
         }
-        actions
     }
 
     /// The snapback slot setter (m:1837-1838): the typed search
@@ -578,9 +640,9 @@ mod tests {
         let _ = feed(&mut model); // no title-prefix match: nothing selected
         let actions = model.on_return();
         assert!(
-            actions
-                .iter()
-                .any(|a| matches!(a, Action::CreateNote { title } if title == "brand new note"))
+            actions.iter().any(
+                |a| matches!(a, Action::CreateNote { title, .. } if title == "brand new note")
+            )
         );
         assert!(actions.contains(&Action::Focus(Focus::Editor)));
     }
@@ -666,8 +728,10 @@ mod tests {
         let mut model = FieldModel::new(None);
         model.on_text_changed("alph");
         let _ = feed(&mut model); // completion inserted
+        model.on_external_selection(Some(0));
+        assert_eq!(model.text(), "Alpha Note", "the completed note itself");
         let actions = model.on_external_selection(Some(2));
-        assert_eq!(model.text(), "Alpha Note", "3.0.39: typed text kept");
+        assert_eq!(model.text(), "alph", "3.0.39: typed text kept");
         assert!(
             actions
                 .iter()
@@ -726,7 +790,7 @@ mod tests {
         assert!(!wiped.has_followed_links());
 
         let actions = model.snapback_button();
-        assert_eq!(model.text(), "Beta", "the last link pops first");
+        assert_eq!(model.text(), "beta", "the last link pops first");
         assert!(
             actions
                 .iter()
@@ -734,7 +798,7 @@ mod tests {
         );
 
         let actions = model.snapback_button();
-        assert_eq!(model.text(), "Alpha Note");
+        assert_eq!(model.text(), "alpha", "back to what was typed");
         assert!(
             actions
                 .iter()
@@ -748,6 +812,38 @@ mod tests {
     }
 
     #[test]
+    fn opening_a_note_selects_it_and_leads_back() {
+        let mut model = FieldModel::new(None);
+        model.on_text_changed("alphab");
+        feed(&mut model);
+        let beta = view()[2].path.clone();
+        let actions = model.open("", Some(beta.clone()));
+        assert!(actions.contains(&Action::EditNote { path: beta }));
+        assert_eq!(feed(&mut model), [Action::SelectRow(Some(2))]);
+        // The note it came from is renamed meanwhile.
+        model.renamed("/notes/Alphabet.md", "/notes/Letters.md");
+        let actions = model.snapback_button();
+        assert_eq!(model.query(), "alphab");
+        assert!(actions.contains(&Action::EditNote {
+            path: "/notes/Letters.md".into()
+        }));
+    }
+
+    #[test]
+    fn a_search_inside_a_tag_creates_a_tagged_note() {
+        let mut model = FieldModel::new(None);
+        model.on_text_changed("tag:garden ");
+        model.set_view(Vec::new());
+        assert!(model.on_return().is_empty(), "a tag alone is no title");
+        model.on_text_changed("tag:garden Compost");
+        model.set_view(Vec::new());
+        assert!(model.on_return().contains(&Action::CreateNote {
+            title: "Compost".into(),
+            tags: vec!["garden".into()],
+        }));
+    }
+
+    #[test]
     fn typing_in_an_empty_body_creates_when_nothing_is_selected() {
         let mut model = FieldModel::new(None);
         model.on_text_changed("draft title");
@@ -756,7 +852,7 @@ mod tests {
         assert!(
             actions
                 .iter()
-                .any(|a| matches!(a, Action::CreateNote { title } if title == "draft title"))
+                .any(|a| matches!(a, Action::CreateNote { title, .. } if title == "draft title"))
         );
 
         // With a selection, body typing is just editing.
@@ -823,7 +919,7 @@ mod tests {
         assert_eq!(model.selected(), None);
         assert!(matches!(
             &model.on_return()[0],
-            Action::CreateNote { title } if title == "alp"
+            Action::CreateNote { title, .. } if title == "alp"
         ));
         model.on_text_changed("alph");
         feed(&mut model);
