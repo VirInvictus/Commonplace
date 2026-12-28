@@ -2,6 +2,26 @@
 
 Newest first.
 
+## v0.14.0 (2026-12-28): Get help and completion from the CLI itself
+
+- Add `--help` to the CLI, for the command and for each verb. It works
+  offline and with a missing notes folder or a broken settings file.
+  (#15)
+- Make Tab work in zsh. The installed completion script ended in a bash
+  command, so it printed an error and offered nothing.
+- Offer only the options a verb accepts when completing in bash, zsh,
+  and fish, with folders and fixed values for the options that take
+  them.
+- Print warnings about unreadable files on stderr. `search`, `list`,
+  and `tags` mixed them into their results, and `export` left them out.
+- Say that `open`, `cat`, `render`, and `append` take one argument when
+  they get more, instead of none.
+- Describe how those verbs choose a note, and when a printed path is
+  relative. (#18)
+- List what the app needs to build on Fedora and Ubuntu, how to build
+  the CLI alone, and how to try the app beside your own notes. (#19)
+- Shorten the finished phases in the roadmap. (#20)
+
 ## v0.13.1 (2026-12-28): Keep exports, settings, and tags intact
 
 - Keep two exports that run at the same time from writing over each

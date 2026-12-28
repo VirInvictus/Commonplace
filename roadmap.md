@@ -592,128 +592,56 @@ Shipped in v0.8.0 (2026-12-27).
 
 ## Phase 16A: App: the typeset page
 
-Added 2026-12-27: the app should be design and typography forward.
-The contract is spec "The page". Research: contract §1J (the field),
-delta §6 (highlighting and the search-highlight contract).
+Shipped in v0.9.0 (2026-12-27). Added because the app should be design
+and typography forward. The contract is spec "The page".
 
-- [x] one bar: folder, field, preview, menu; the field survives
-  fullscreen and owns the keyboard at launch
-- [x] list rows with clean titles, short dates, and excerpts that
-  follow the search
-- [x] the editor page: bundled face, centered measure, hanging marks
-- [x] the preview on the same face, palette, and measure, with titles
-  and metadata tags set
-- [x] light and dark follow the desktop, contrast tested
-- [x] bugs found on the way fixed (patchnotes v0.9.0)
-- [x] docs carried: spec "The page", README, patchnotes entry
+- [x] One bar, a list that reads as typeset rows, and the page and
+      preview on one bundled face, measure, and palette, in light and
+      dark.
+- [x] The bugs found on the way, in the v0.9.0 patch notes.
 
 ---
 
 ## Phase 17: App: tags UI, bookmarks, row editing
 
-Ports [ALT]: label/tag sidebar (`LabelsListController` map §1.6),
-tag-token chips with multi-note apply and comma-chaining (delta §1
-3.0.13/14), in-row title/tag editing with column swap
-(map §1.2 `NotesTableView.m:1093-1112`, Phase 10's DECISION pays
-here: Atrium's title Stack, Label page / Entry page, is the proven
-shape, house §Q3); in-list rename-vs-jump Enter pref (delta §1
-3.0.28). Chip rendering note (crosswalk §12): upstream uses a runtime
-subclass of the attachment cell drawing at 0.45 alpha for partial
-tokens; the translation is CSS `opacity` on the chip (Atrium pill
-pattern), behavior preserved, mechanism gone. Ports [NV]:
-bookmarks/snapback as note+searchString pairs (`BookmarksController`
-map §1.7).
+Shipped in v0.10.0 (2026-12-27). The contract is spec "Commands on
+notes".
 
-DECISION (the Cmd-[0-9] namespace; contract §1C/§2/§4B): upstream
-clashes hard: nvALT assigns Cmd-0/1-9 to note bookmarks (with
-Shift/Ctrl-Shift escalation, BC:238-270) while nvUltra assigns the
-same keys to saved searches; nvALT's own saved-search controller is
-dead code, so it has no slots at all. Recommendation: **bookmarks
-take Cmd-0/1-9 [ALT]; saved searches take Shift-Cmd-[0-9] over the
-Phase 9 store [CP]**. Keymap sources: the complete verified tables
-in contract §1 and §2; keep Cmd-R = rename (no refresh-preview
-binding: live preview needs none) [CP].
-
-- [x] tag sidebar + tag-token chips + multi-note apply (the shelf and
-      the tag line)
-- [x] in-row title/tag editing, with the `return_renames` key; its
-      switch comes with the preferences in Phase 19
-- [x] Show definite backlinks and ambiguous candidate paths before
-      a rename. Revalidate before applying the v0.6.4 rewrite rules.
-- [x] bookmarks/snapback
-- [x] saved searches on hotkey slots
-- [x] move to the Trash with undo (the app half of Phase 4's boundary)
-- [x] docs carried: spec rows, patchnotes entry
+- [x] The shelf and the tag line, tags on several notes at once, rename
+      in the row with its backlinks shown first, and the Trash with
+      undo.
+- [x] Bookmarks and saved searches on number keys. On Linux Ctrl+0 (or
+      F9) shows the shelf, Ctrl+1 to 9 open bookmarks, and Ctrl+Shift+0
+      to 9 run saved searches. Upstream's Mac tables are in contract §1
+      and §2, and the choice between them is in the ledger.
 
 ## Phase 18: App: URL scheme + deep linking + single instance
 
-Ports [ALT] (delta §3 route table; contract §3B for link semantics):
-`commonplace://find/<terms>` (with UUID reveal semantics),
-`/make` (`title`/`txt`/`html`/`tags`/`url`), `/markdownify`,
-`/add-theme`, bare-host-as-search; the nvUltra compatibility note
-(ultra §1: its `find` is deliberately nvALT-compatible) means
-Commonplace also answers `x-nvultra://find` shape-for-shape [CP
-courtesy; a second MimeType entry]. Wiki-link grammar to honor
-(contract §3B): bracket-pair scan, no newline inside, control-char
-guards, a modern equivalent of upstream's ObjC-bracket exclusion
-(exclude fenced/code-span lines), case-insensitive prefix matching
-with shortest-title preference, completion from titles with the
-shortest preselected, extension-tolerant matching [ULTRA]. Link
-behaviors: plain click = search, never create (upstream-verified);
-Cmd-click = create via make with `txt=[[X]]`; DECISION: upstream
-performs no dedup on that create, Commonplace should bind the
-missing note or refuse with a message [CP, record at phase open].
-Linux mechanics [CP]: `.desktop` x-scheme-handler registration
-(brief §3), GTK single-instance activation with the URL routed to
-the running window: the entire route is proven end-to-end by
-Viaduct (house §Q5: MimeType → HANDLES_OPEN → connect_open with a
-window-present retry loop → activation presents, never duplicates;
-main.rs:132-181, 304-308).
+Shipped in v0.11.0 (2026-12-28). The contract is spec "One window" and
+"Links from other programs" in the README; upstream's route table is in
+delta §3 and its link rules in contract §3B.
 
-- [x] upstream moved from 6a4c000 to bceb771 (nvALT 3.1.1): dynamic
-      light/dark themes, line-height controls, and backlinks in the
-      window are taken here. The Note Graph window is cut
-- [x] route table (find/make/markdownify/add-theme/bare-host), with
-      page import pulled forward from Phase 21
-- [x] `x-nvultra://find` shape compatibility
-- [x] `.desktop` scheme-handler registration
-- [x] single-instance activation routing URLs to the running window
-- [x] docs carried: spec rows, patchnotes entry, README automation section
+- [x] `commonplace://` find, make, markdownify, and add-theme, the same
+      shapes under `x-nvultra://`, and page import, pulled forward from
+      Phase 21.
+- [x] The desktop registers the scheme, and a second launch hands its
+      link to the running window.
+
+Phase-open re-diff: nvALT moved from 6a4c000 to bceb771 (3.1.1). Its
+light and dark themes, line height, and backlinks in the window were
+taken. The Note Graph window was cut.
 
 ## Phase 19: App: preferences + theming
 
-Ports [ALT] (delta §4 pane inventory): General (folder, external
-editor, list font/size, activation hotkey), Editing (marker choices
-bold/italic/list, completion on/off, Tab behavior, soft tabs, auto
-formats, auto-pair, link suggest, styled paste, search highlight +
-color; the spell-check/smart-punct live-sync ports upstream's single
-Cocoa-bindings site via settings-read + changed-signal, crosswalk
-§5), Fonts & Colors (body/list fonts, user scheme, editor theme +
-preview theme pickers with import, max text width), per-collection
-Notes pane (formats/extensions, delete confirmation), Debug pane
-[CP: logging toggles + open-log]. Hidden keys from delta §4 carried
-as config keys where they still make sense. RISK FLAG (crosswalk
-§2): the Bring-to-Front global activation hotkey rides Carbon
-PTHotKeys upstream and has no house precedent on Linux; options are
-the XDG GlobalShortcuts portal (unproven in house) or dropping the
-binding: DECISION at phase open. Editor cursor note (crosswalk §12):
-upstream monkey-patches the process-wide I-beam cursor; the
-translation is a per-widget `gdk::Cursor` swap on enter/leave +
-theme change. The settings fan-out reproduces GlobalPrefs'
-selector-keyed registry one-for-one, including `excludingSender:`
-echo suppression (crosswalk §7).
+Shipped in v0.11.0 (2026-12-28). The contract is spec "Preferences and
+themes"; upstream's panes are in delta §4.
 
-Deliverables: prefs model (typed config structs + GTK UI), theme
-file format = nvALT-compatible `.theme` JSON where feasible [ALT
-interoperability, map §1.5 NVTheme] and plain CSS preview themes.
-
-- [x] prefs model (typed config structs)
-- [x] the panes, as three pages: Page, Notes, Writing (Debug cut)
-- [x] `.theme` compatibility + CSS preview themes
-- [x] "Linked from" under the page (upstream 3.0.59)
-- [x] hidden keys carried as config keys where they make sense
-- [x] docs carried: spec rows, patchnotes entry
-- [x] M2 fired (documentation catch-up milestone below)
+- [x] One typed `Prefs` value behind three pages: Page, Notes, and
+      Writing. Upstream's hidden keys are config keys where they still
+      make sense.
+- [x] nvALT `.theme` files for the window, and CSS or a template for the
+      preview.
+- [x] "Linked from" under the page, and M2 (below).
 
 ## Phase 20: Hardening: sync-safety, perf, large notes (done, v0.12.0)
 
@@ -741,41 +669,12 @@ budget) in CI; fractional-scale + Wayland smoke pass (brief §3).
 
 ## Phase 21: Importers (done, v0.12.0)
 
-Ports [ALT]: Import URL with Readability processing and the
-markdownify verb (delta §1; map §1.10); file-drop/file batch import
-(`AlienNoteImporter` flow, map §1.10); HTML paste → text, with the
-import sanitizer (`sanitizeForeignStylesForImporting`, crosswalk §3)
-as the boundary filter and every NSTask shell-out (perl Markdown,
-Ruby Textile, RTF conversion; crosswalk §10 surprise #10) replaced
-by the pure-Rust pipeline. The readability parse runs off-main with
-an upstream defensive invariant carried as a debug_assert
-(crosswalk §6: GGReadabilityParser re-queues itself at HIGH priority
-when it finds itself on main). One-way Simplenote escape hatch [CP,
-per the scoping decision]: import a Simplenote export archive into a
-folder per the formats §2 honor-list (no live sync engine ever;
-spec §4). Cut [CP]: Safari extension (browser clippers are ecosystem
-work; the URL scheme covers automation).
-
-DECISION: HTML → Markdown converter (crates §5: the `readability`
-crate is a 3-year dead end; the live picks are **dom_smoothie 0.19**
-for article extraction and **htmd 0.5.6** for HTML→Markdown, both
-active, both app-crate-side; htmd rides html5ever's rcdom which
-self-describes as not production-grade: the flagged risk against the
-alternative of a minimal in-core converter porting the upstream
-HTMLToMarkdown semantics; recommendation: sanctioned crates,
-benchmarked against upstream behavior examples). The Simplenote
-archive grammar and the official importer honor-list (content,
-creationDate, deleted, markdown, modificationDate, pinned, tags:
-everything else dropped) are pinned in formats §2, including the
-`systemTags` vocabulary and the `markdown` flag as the exact
-md-vs-plaintext marker.
-
-- [x] URL import + markdownify verb (shipped in v0.11.0)
-- [x] file-drop / batch import, and formatted paste as Markdown
-- [x] Simplenote export-archive importer (one-way, per the ledger)
-- [x] converter DECISION answered
-- [x] Safari-extension cut recorded in spec §4
-- [x] docs carried: spec §4, patchnotes entry, README import section
+- [x] Simplenote export archives, one way, by the honor-list in formats
+      §2. There is no live sync (spec §4).
+- [x] Files dropped or chosen, HTML as Markdown, and formatted paste as
+      Markdown. The upstream shell-outs (crosswalk §10) are replaced by
+      `dom_smoothie` and `htmd`, chosen in the ledger.
+- [x] Safari extension cut (spec §4): the URL scheme covers automation.
 
 ## Phase 22: Encryption (gate answered: deferred)
 
@@ -798,22 +697,12 @@ answer is "defer".
 
 ## Phase 23: Packaging + release infrastructure (done, v0.13.0)
 
-Deliverables: real logo (placeholder dies), desktop file +
-AppStream metainfo + icons (Docket's `data/` shape), the hardened
-`release.yml` copied from Docket with Commonplace's install tree
-(built artifact attached to the release, house rule), Flatpak
-manifest `io.github.virinvictus.Commonplace` (app-id split note:
-already in the right namespace), scheme-handler registration riding
-the desktop file, first real release with the verbatim-tag
-procedure.
+The contract is spec §8.
 
-- [x] real logo (placeholder dies)
-- [x] desktop file + metainfo + icons
-- [x] hardened `release.yml` (artifact attached to the Release)
-- [x] Flatpak manifest in the right namespace
-- [x] first tagged release: verbatim tag message + GitHub Release in
-      the same session (AGENTS.md release rule)
-- [x] docs carried: README install/usage truth, patchnotes entry
+- [x] Logo, desktop file, metainfo, icons, and one install script behind
+      the README, the release archive, and the Flatpak.
+- [x] `release.yml` checks a tag again and publishes its Release with
+      the archive attached.
 
 ## Phase 24: Parity audit + 1.0
 
@@ -888,6 +777,7 @@ last three batches into five and added the design pass that leads them.
 | v0.12.0 | 20-21 | hardening (sync-safety, perf gates into CI) + importers (shipped 2026-12-28) |
 | v0.13.0 | 22-23 | the encryption gate answered (defer past 1.0) + packaging (desktop, metainfo, Flatpak, `release.yml`) (shipped 2026-12-28) |
 | v0.13.1 | - | fixes from the audit of v0.10.0 (#10-#14, #17, #21-#23, #25) (shipped 2026-12-28) |
+| v0.14.0 | - | CLI help, working zsh completion, build and CLI docs (#15, #18-#20) (shipped 2026-12-28) |
 | v1.0.0 | 24 | the parity audit and the contract-is-the-promise release; **M3** |
 
 Two flow facts already settled by the engine arc: tags and GitHub

@@ -309,6 +309,18 @@ take `--stdin` as a content source. Each verb and `scheme` action
 accepts only the options it uses, and `config` one operation per call.
 Anything else is a usage error before a file is touched.
 
+`--help` (or `-h`) alone prints the verbs, and `--help` after a verb or
+a `scheme` action prints its page. Help exits 0 as plain text and reads
+neither the config nor the notes. Help and the completion scripts take
+their options from the parser's own table.
+
+`open`, `cat`, `render`, `append`, and `scheme find` act on one note:
+the first whose title begins with the text, by the selection rule of
+the search field (row 17), never one that only contains it.
+The path of a single note is the notes folder as given joined with the
+file, so a relative `--dir` gives a relative path. `search` and `list`
+give paths inside the notes folder.
+
 - **Exit codes** (house exit-taxonomy style, pinned at Phase 8):
   **0** success, including an empty result when empty is a valid
   answer (report verbs: `search`, `list`, `tags`, `export`);
@@ -324,7 +336,8 @@ Anything else is a usage error before a file is touched.
   envelope on stdout (`verb`, `ok: true`, and the verb's payload);
   shapes are additive from their first release and pinned by snapshot
   tests. Trouble and usage paths stay one clean line on stderr; JSON
-  rides success only. The envelope writer is hand-rolled (no serde;
+  rides success only. Warnings about files that could not be read go to
+  stderr in both forms, never among the results. The envelope writer is hand-rolled (no serde;
   crosswalk §11).
   `open`, `new`, and `append` return `path`; `cat` returns `body`;
   `render` returns `html`. `completions` returns `shell` and `script`.
@@ -351,8 +364,8 @@ advisory lock on the directory itself, held for one save. It creates
 no lockfile or sidecar. A lock that is not granted within a second is
 passed over, since the check on the note's own text still guards the
 save. When another writer was first, `append` reads the note again and
-adds its text to that, so no append is lost. A note that could not be read is never
-appended to.
+adds its text to that, so no append is lost. A note that could not be
+read is never appended to.
 
 The settings file is replaced in one step, by changed keys, under the
 same kind of lock. One that does not parse is never written: the CLI

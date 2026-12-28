@@ -6,6 +6,7 @@
 
 pub mod args;
 pub mod completions;
+pub mod help;
 pub mod json;
 pub mod render;
 pub mod verbs;

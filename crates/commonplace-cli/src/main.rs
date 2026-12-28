@@ -16,10 +16,15 @@ fn main() {
         return;
     }
 
+    if matches!(argv.first().map(String::as_str), Some("--help" | "-h")) {
+        print!("{}", commonplace_cli::help::overview());
+        return;
+    }
+
     let invocation = match args::parse(&argv) {
         Ok(invocation) => invocation,
         Err(e) => {
-            eprintln!("commonplace-cli: {e}");
+            eprintln!("commonplace-cli: {e} (see commonplace-cli --help)");
             std::process::exit(2);
         }
     };

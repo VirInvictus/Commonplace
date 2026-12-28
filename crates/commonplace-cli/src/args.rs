@@ -37,24 +37,28 @@ impl Verb {
         }
     }
 
+    /// In the order help lists them.
+    pub(crate) const ALL: [Verb; 12] = [
+        Verb::Search,
+        Verb::List,
+        Verb::Open,
+        Verb::Cat,
+        Verb::Render,
+        Verb::New,
+        Verb::Append,
+        Verb::Export,
+        Verb::Tags,
+        Verb::Config,
+        Verb::Scheme,
+        Verb::Completions,
+    ];
+
     fn from_name(name: &str) -> Option<Verb> {
-        Some(match name {
-            "search" => Verb::Search,
-            "list" => Verb::List,
-            "open" => Verb::Open,
-            "new" => Verb::New,
-            "append" => Verb::Append,
-            "export" => Verb::Export,
-            "tags" => Verb::Tags,
-            "cat" => Verb::Cat,
-            "render" => Verb::Render,
-            "config" => Verb::Config,
-            "completions" => Verb::Completions,
-            "scheme" => Verb::Scheme,
-            _ => return None,
-        })
+        Verb::ALL.into_iter().find(|verb| verb.name() == name)
     }
 }
+
+pub(crate) const SCHEME_ACTIONS: [&str; 3] = ["find", "make", "markdownify"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortArg {
@@ -65,6 +69,8 @@ pub enum SortArg {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Flags {
+    /// Show the verb's help and do nothing else.
+    pub help: bool,
     pub json: bool,
     pub dir: Option<String>,
     pub sort: Option<SortArg>,
@@ -114,6 +120,7 @@ pub enum ParseError {
 impl std::fmt::Display for ParseError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            ParseError::UnknownVerb(v) if v.is_empty() => write!(f, "no verb given"),
             ParseError::UnknownVerb(v) => write!(f, "unknown verb `{v}`"),
             ParseError::UnknownFlag(flag) => write!(f, "unknown flag `{flag}`"),
             ParseError::FlagNotForVerb { flag, verb } => {
@@ -149,7 +156,7 @@ pub fn parse(argv: &[String]) -> Result<Invocation, ParseError> {
                 Some((flag, value)) => (flag, Some(value)),
                 None => (option, None),
             };
-            if joined.is_some() && matches!(flag, "json" | "reverse" | "stdin" | "set") {
+            if joined.is_some() && matches!(flag, "help" | "json" | "reverse" | "stdin" | "set") {
                 return Err(ParseError::UnknownFlag(arg.clone()));
             }
             let mut value = || match joined {
@@ -157,6 +164,7 @@ pub fn parse(argv: &[String]) -> Result<Invocation, ParseError> {
                 None => next_value(flag, &mut rest),
             };
             match flag {
+                "help" => flags.help = true,
                 "json" => flags.json = true,
                 "reverse" => flags.reverse = true,
                 "stdin" => flags.stdin = true,
@@ -220,8 +228,10 @@ pub fn parse(argv: &[String]) -> Result<Invocation, ParseError> {
         }
     }
 
-    check_positionals(verb, &positionals)?;
-    check_flag_ownership(verb, &flags, &positionals)?;
+    if !flags.help {
+        check_positionals(verb, &positionals)?;
+        check_flag_ownership(verb, &flags, &positionals)?;
+    }
     Ok(Invocation {
         verb,
         flags,
@@ -261,7 +271,10 @@ fn check_positionals(verb: Verb, positionals: &[String]) -> Result<(), ParseErro
     if positionals.len() > max {
         return Err(ParseError::BadPositionalCount {
             verb: verb.name(),
-            reason: "takes no arguments".to_owned(),
+            reason: match max {
+                0 => "takes no arguments".to_owned(),
+                _ => "takes one argument, so put quotes around words".to_owned(),
+            },
         });
     }
     Ok(())
@@ -269,7 +282,7 @@ fn check_positionals(verb: Verb, positionals: &[String]) -> Result<(), ParseErro
 
 /// The flags a call may carry: all of them are used, since a flag that
 /// would be ignored is a usage error. `scheme` depends on its action.
-fn allowed_flags(verb: Verb, action: Option<&str>) -> &'static [&'static str] {
+pub(crate) fn allowed_flags(verb: Verb, action: Option<&str>) -> &'static [&'static str] {
     match verb {
         Verb::Search => &["--json", "--dir", "--sort", "--reverse", "--saved"],
         Verb::List => &["--json", "--dir", "--sort", "--reverse"],

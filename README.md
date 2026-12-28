@@ -65,9 +65,21 @@ names Notational Velocity, nvALT, and nvUltra belong to their authors.
 
 ## Installing
 
-**From source.** This needs Rust and the development packages for
-GTK 4, GtkSourceView 5, and WebKitGTK 6.0 (on Fedora `gtk4-devel`,
-`gtksourceview5-devel`, and `webkitgtk6.0-devel`).
+**From source.** The app needs GTK 4.14 or newer, GtkSourceView 5,
+WebKitGTK 6.0, and Fontconfig, with their development packages. Rust
+1.92 is the oldest version it has been built with.
+
+```sh
+# Fedora
+sudo dnf install gcc pkgconf-pkg-config gtk4-devel \
+  gtksourceview5-devel webkitgtk6.0-devel fontconfig-devel
+
+# Ubuntu 24.04 and newer
+sudo apt install build-essential pkg-config libgtk-4-dev \
+  libgtksourceview-5-dev libwebkitgtk-6.0-dev libfontconfig-dev
+```
+
+Then, in a clone of this repository:
 
 ```sh
 cargo build --release
@@ -78,6 +90,24 @@ update-desktop-database ~/.local/share/applications
 That installs the app, `commonplace-cli` with its shell completions,
 the icon, and the desktop file, which also registers the links
 described below. `~/.local/bin` has to be on your `PATH`.
+
+The CLI needs only Rust and a C compiler:
+
+```sh
+cargo build --release -p commonplace-cli
+target/release/commonplace-cli --help
+```
+
+To try the app without touching your notes or settings, give it a
+settings file and a folder of its own. Close a running Commonplace
+first, since a second start only brings its window forward.
+
+```sh
+export COMMONPLACE_CONFIG=/tmp/commonplace-try.toml
+mkdir -p /tmp/commonplace-try
+cargo run -p commonplace-cli -- config --set notes_dir /tmp/commonplace-try
+cargo run -p commonplace
+```
 
 **From a release.** Each [release](https://github.com/VirInvictus/Commonplace/releases)
 since v0.13.0 has the same files as an archive for x86-64, built on
@@ -262,13 +292,15 @@ instead: a second launch brings the running window forward.
 `commonplace-cli` is the scriptable half. The verb comes first, flags
 after the verb name. Exit codes: 0 success (empty results included),
 1 trouble (runtime failures, failed resolutions), 2 usage.
+`commonplace-cli --help` lists the verbs, and `commonplace-cli search
+--help` explains one. Help works offline and without a notes folder.
 
 ```sh
 # One field, one query; the empty query lists everything.
 commonplace-cli search "alpha beta"
 commonplace-cli search --saved 1                  # a config hotkey slot
 commonplace-cli list --sort title
-commonplace-cli open "alpha"                      # absolute path of the match
+commonplace-cli open "alpha"                      # path of the note
 commonplace-cli new "Fresh Note" --body "first line" --tags draft,desk
 commonplace-cli append "fresh" --text "more"
 commonplace-cli cat "alpha"
@@ -282,6 +314,22 @@ commonplace-cli completions zsh                   # bash | zsh | fish
 # A per-call notes-folder override rides the verb it belongs to:
 commonplace-cli search --dir ~/other-notes "alpha"
 ```
+
+`search`, `list`, and `export` look through whole notes. `open`, `cat`,
+`render`, and `append` act on one note and take the beginning of its
+title, in any case. A word from the text finds nothing there:
+
+```sh
+mkdir -p notes
+commonplace-cli new --dir notes "First Draft" --body "about alpha"
+commonplace-cli search --dir notes alpha   # First Draft	First Draft.md
+commonplace-cli open --dir notes fir       # notes/First Draft.md
+commonplace-cli open --dir notes alpha     # no note matches, exit code 1
+```
+
+Paths from `open`, `new`, and `append --json` begin with the notes
+folder as it was given, so a relative `--dir` gives a relative path.
+`search` and `list` print paths inside the notes folder.
 
 Every verb takes `--json` and prints exactly one envelope
 (`{"verb":...,"ok":true,...}`) on success. Errors go to stderr.

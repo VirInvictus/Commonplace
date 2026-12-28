@@ -120,6 +120,10 @@ pub fn run(invocation: &Invocation) -> VerbOutput {
 
 /// Run a parsed invocation against an injected environment.
 pub fn run_in(env: &Env, invocation: &Invocation) -> VerbOutput {
+    if invocation.flags.help {
+        let action = invocation.positionals.first().map(String::as_str);
+        return VerbOutput::ok(crate::help::verb(invocation.verb, action));
+    }
     match invocation.verb {
         Verb::Search => search(env, invocation),
         Verb::List => list(env, invocation),
@@ -329,10 +333,12 @@ fn search_labeled(env: &Env, invocation: &Invocation, label: &'static str) -> Ve
                 .unwrap_or(&note.path)
                 .to_string_lossy()
                 .into_owned();
-            lines.push(format!("{}\t{}", note.display_title(), relative));
+            lines.push(format!("{}\t{}\n", note.display_title(), relative));
         }
-        lines.extend(stderr);
-        VerbOutput::ok(lines.join("\n") + if lines.is_empty() { "" } else { "\n" })
+        VerbOutput {
+            stderr,
+            ..VerbOutput::ok(lines.concat())
+        }
     }
 }
 
@@ -480,6 +486,9 @@ fn export(env: &Env, invocation: &Invocation) -> VerbOutput {
         Ok(outcome) => {
             let count = outcome.written.len();
             let skipped = outcome.skipped.len();
+            let left = outcome.skipped.iter();
+            let mut stderr = ctx.warnings;
+            stderr.extend(left.map(|s| format!("warning: {}: {}", s.title, s.reason)));
             if invocation.flags.json {
                 VerbOutput::json_success(
                     "export",
@@ -488,18 +497,17 @@ fn export(env: &Env, invocation: &Invocation) -> VerbOutput {
                         ("skipped", Json::Int(skipped as i64)),
                         ("out_dir", Json::Str(out_dir.display().to_string())),
                     ],
-                    outcome
-                        .skipped
-                        .iter()
-                        .map(|s| format!("warning: {}: {}", s.title, s.reason))
-                        .collect(),
+                    stderr,
                 )
             } else {
                 let mut lines = vec![format!("wrote {count} notes to {}", out_dir.display())];
                 if skipped > 0 {
                     lines.push(format!("skipped {skipped}"));
                 }
-                VerbOutput::ok(lines.join("\n") + "\n")
+                VerbOutput {
+                    stderr,
+                    ..VerbOutput::ok(lines.join("\n") + "\n")
+                }
             }
         }
         Err(e) => VerbOutput::trouble(vec![format!("export failed: {e:?}")]),
@@ -533,12 +541,14 @@ fn tags(env: &Env, invocation: &Invocation) -> VerbOutput {
             stderr,
         )
     } else {
-        let mut lines: Vec<String> = tags
+        let lines: Vec<String> = tags
             .iter()
-            .map(|t| format!("{}\t{}", t, index.notes_for(t).len()))
+            .map(|t| format!("{}\t{}\n", t, index.notes_for(t).len()))
             .collect();
-        lines.extend(stderr);
-        VerbOutput::ok(lines.join("\n") + if lines.is_empty() { "" } else { "\n" })
+        VerbOutput {
+            stderr,
+            ..VerbOutput::ok(lines.concat())
+        }
     }
 }
 

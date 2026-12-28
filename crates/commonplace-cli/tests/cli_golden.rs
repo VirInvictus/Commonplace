@@ -75,7 +75,15 @@ impl Drop for Sandbox {
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        for suffix in ["export-out", "export-html", "export-json"] {
+        for suffix in [
+            "export-out",
+            "export-html",
+            "export-json",
+            "home",
+            "unread-out",
+            "filtered-some",
+            "filtered-full",
+        ] {
             let _ = fs::remove_dir_all(std::env::temp_dir().join(format!("{stem}-{suffix}")));
         }
     }
@@ -715,4 +723,173 @@ fn config_never_replaces_a_file_it_cannot_read() {
     let (exit, _, stderr) = sandbox.run(&["config", "--set", "saved.1", "x"]);
     assert_eq!(exit, Exit::Trouble, "{stderr:?}");
     assert_eq!(fs::read_to_string(&sandbox.config).unwrap(), broken);
+}
+
+/// Help reads neither the settings nor the notes (#15).
+#[test]
+fn help_needs_no_settings_and_no_notes() {
+    let sandbox = Sandbox::new("help");
+    fs::write(&sandbox.config, "not a setting at all\n").unwrap();
+    fs::remove_dir_all(&sandbox.notes).unwrap();
+    let help = |argv: &[&str]| {
+        let output = sandbox.command().args(argv).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{argv:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{argv:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let verbs = [
+        "search",
+        "list",
+        "open",
+        "cat",
+        "render",
+        "new",
+        "append",
+        "export",
+        "tags",
+        "config",
+        "scheme",
+        "completions",
+    ];
+    let top = help(&["--help"]);
+    assert_eq!(top, help(&["-h"]));
+    for verb in verbs {
+        assert!(top.contains(&format!("\n  {verb} ")), "{verb}: {top}");
+        let page = help(&[verb, "--help"]);
+        assert!(
+            page.contains(&format!("Usage: commonplace-cli {verb}")),
+            "{page}"
+        );
+        assert_eq!(page, help(&[verb, "--json", "--help"]), "{verb}");
+        for line in top.lines().chain(page.lines()) {
+            assert!(line.chars().count() <= 80, "{line}");
+        }
+    }
+
+    let search = help(&["search", "--help"]);
+    for part in ["--saved SLOT", "no words of its own", "search --saved 1"] {
+        assert!(search.contains(part), "{part}: {search}");
+    }
+    let make = help(&["scheme", "make", "--help"]);
+    assert!(make.contains("--title TITLE"), "{make}");
+
+    // A wrong call still fails, and says where the help is.
+    for argv in [&["search", "--wat"][..], &["frobnicate"], &[]] {
+        let output = sandbox.command().args(argv).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{argv:?}");
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            said.contains("--help") && said.lines().count() == 1,
+            "{said}"
+        );
+    }
+    // Text that only looks like it is still text.
+    let (exit, _, _) = Sandbox::new("help-text").run(&["new", "A", "--body=--help"]);
+    assert_eq!(exit, Exit::Ok);
+}
+
+/// The path is the one the folder was given with, and a single note is
+/// named by how its title begins (#18).
+#[test]
+fn a_relative_folder_gives_relative_paths() {
+    let sandbox = Sandbox::new("relative");
+    let notes = sandbox.scratch("home").join("notes");
+    fs::create_dir_all(&notes).unwrap();
+    fs::write(notes.join("First.md"), "First\n\nholds alpha here\n").unwrap();
+    let run = |argv: &[&str]| {
+        let mut command = sandbox.command();
+        let output = command
+            .args(argv)
+            .current_dir(notes.parent().unwrap())
+            .output()
+            .unwrap();
+        (
+            output.status.code().unwrap(),
+            String::from_utf8(output.stdout).unwrap(),
+        )
+    };
+    assert_eq!(
+        run(&["search", "--dir", "notes", "alpha"]),
+        (0, "First\tFirst.md\n".into())
+    );
+    assert_eq!(run(&["open", "--dir", "notes", "alpha"]), (1, "".into()));
+    assert_eq!(
+        run(&["open", "--dir", "notes", "fir"]),
+        (0, "notes/First.md\n".into())
+    );
+    assert_eq!(
+        run(&["cat", "--dir", "notes", "fir"]).1,
+        "First\n\nholds alpha here\n"
+    );
+}
+
+/// A file that cannot be read is named on stderr, never among the
+/// results.
+#[test]
+fn warnings_stay_out_of_the_results() {
+    let sandbox = seeded("unread");
+    fs::write(sandbox.notes.join("bad.txt"), b"\xff\xfe").unwrap();
+    let out = sandbox.scratch("unread-out");
+    let out = out.display().to_string();
+    for argv in [
+        &["search", "alpha"][..],
+        &["list"],
+        &["tags"],
+        &["export", "--out", &out],
+    ] {
+        let (exit, stdout, stderr) = sandbox.run(argv);
+        assert_eq!(exit, Exit::Ok);
+        assert!(!stdout.contains("warning"), "{argv:?}: {stdout}");
+        assert_eq!(stderr.len(), 1, "{argv:?}: {stderr:?}");
+        assert!(stderr[0].contains("bad.txt"), "{argv:?}: {stderr:?}");
+    }
+}
+
+/// A filtered export writes what a full one writes for those notes,
+/// with references to notes the filter leaves out (#22).
+#[test]
+fn a_filtered_export_matches_the_full_one() {
+    let sandbox = Sandbox::new("filtered");
+    sandbox.write_note("a.md", "Picked\n\nneedle {{Other}}\n");
+    sandbox.write_note("b.md", "Other\n\nfrom outside\n");
+    sandbox.write_note("c.md", "Twin\n\nneedle one\n");
+    sandbox.write_note("d.md", "Twin\n\nneedle two\n");
+    let export = |suffix: &str, query: &[&str]| {
+        let out = sandbox.scratch(suffix);
+        let out_arg = out.display().to_string();
+        let argv = [
+            &["export", "--format", "html", "--out", &out_arg][..],
+            query,
+        ]
+        .concat();
+        let (exit, _, stderr) = sandbox.run(&argv);
+        assert_eq!(exit, Exit::Ok, "{stderr:?}");
+        let mut files: Vec<(String, String)> = fs::read_dir(&out)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .map(|entry| {
+                (
+                    entry.file_name().to_string_lossy().into_owned(),
+                    fs::read_to_string(entry.path()).unwrap(),
+                )
+            })
+            .collect();
+        files.sort();
+        files
+    };
+    let some = export("filtered-some", &["needle"]);
+    let names: Vec<&str> = some.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["Picked.html", "Twin.1.html", "Twin.html"]);
+    assert!(some[0].1.contains("from outside"), "{}", some[0].1);
+    let full = export("filtered-full", &[]);
+    let texts = |files: &[(String, String)]| {
+        let mut texts: Vec<String> = files.iter().map(|(_, text)| text.clone()).collect();
+        texts.sort();
+        texts
+    };
+    let kept: Vec<_> = full
+        .into_iter()
+        .filter(|(name, _)| name != "Other.html")
+        .collect();
+    assert_eq!(texts(&some), texts(&kept));
 }
