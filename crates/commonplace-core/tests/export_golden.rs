@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
 use commonplace_core::export::{ExportFormat, export_note_to_dir, export_store_to_dir};
-use commonplace_core::render::StubRenderer;
+use commonplace_core::render::{Renderer, StubRenderer};
 use commonplace_core::store::{LoadOutcome, load_folder};
 
 /// A scratch folder under the OS temp dir, removed on drop.
@@ -363,4 +363,56 @@ fn export_collision_never_overwrites_a_preexisting_file() {
         fs::read_to_string(out.path().join("Alpha.md")).unwrap(),
         "sentinel"
     );
+}
+
+/// Two exports that meet on one name both keep their file (#10).
+#[test]
+fn exports_that_overlap_never_overwrite_each_other() {
+    use std::sync::Barrier;
+    struct Meet<'a>(&'a Barrier);
+    impl Renderer for Meet<'_> {
+        fn render_markdown(&self, markdown: &str) -> String {
+            // Both are past anything they checked beforehand.
+            self.0.wait();
+            markdown.to_owned()
+        }
+    }
+    let out = TempFolder::new("overlap-out");
+    fs::write(out.path().join("same.HTML"), "older").unwrap();
+    let barrier = Barrier::new(2);
+    let written: Vec<(PathBuf, &str)> = std::thread::scope(|scope| {
+        let (barrier, out) = (&barrier, out.path());
+        let run = |single: bool, body: &'static str| {
+            scope.spawn(move || {
+                let notes = TempFolder::new(body);
+                fs::write(notes.path().join("n.md"), format!("Same\n{body}\n")).unwrap();
+                let store = load_folder(notes.path()).unwrap().store;
+                let path = if single {
+                    let note = &store.notes()[0];
+                    export_note_to_dir(&store, note, out, ExportFormat::Html, &Meet(barrier))
+                        .unwrap()
+                } else {
+                    let done = export_store_to_dir(&store, out, ExportFormat::Html, &Meet(barrier))
+                        .unwrap();
+                    assert!(done.skipped.is_empty(), "{:?}", done.skipped);
+                    done.written[0].clone()
+                };
+                (path, body)
+            })
+        };
+        let both = [run(true, "first"), run(false, "second")];
+        both.map(|thread| thread.join().unwrap()).into()
+    });
+    assert_ne!(written[0].0, written[1].0);
+    for (path, body) in &written {
+        assert!(fs::read_to_string(path).unwrap().contains(body), "{path:?}");
+    }
+    // A name that differs only in case counts as taken too.
+    assert_eq!(
+        fs::read_to_string(out.path().join("same.HTML")).unwrap(),
+        "older"
+    );
+    assert!(!out.path().join("Same.html").exists());
+    let left = fs::read_dir(out.path()).unwrap().count();
+    assert_eq!(left, 3, "no staging files stay behind");
 }

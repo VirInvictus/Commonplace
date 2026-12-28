@@ -371,6 +371,12 @@ impl Editor {
         self.status.set_visible(!message.is_empty());
     }
 
+    /// Report a problem after something that can still be taken back.
+    pub fn problem(&self, message: &str, undo: bool) {
+        self.message(message);
+        self.undo.set_visible(undo);
+    }
+
     /// Say what was done, for a while, and offer to take it back.
     pub fn notice(&self, message: &str, undo: bool) {
         self.message(message);

@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use commonplace_core::fold::fold;
 use commonplace_core::links::{LinkIndex, LinkTarget, LinkTargets};
-use commonplace_core::query::{creation, tag_query};
+use commonplace_core::query::{creation, tag_query, toggle_tag};
 use commonplace_core::store::{RenamePreview, WriteError};
 use commonplace_core::tags::note_tags;
 use gtk4::prelude::*;
@@ -81,16 +81,7 @@ fn shown_tag(query: &str, tag: &str, adding: bool) -> String {
             wanted + " "
         };
     }
-    let (text, mut tags) = creation(query);
-    let count = tags.len();
-    tags.retain(|name| fold(name) != fold(tag));
-    if tags.len() == count {
-        tags.push(tag.to_owned());
-    }
-    tags.iter()
-        .map(|tag| tag_query(tag) + " ")
-        .chain([text])
-        .collect()
+    toggle_tag(query, tag)
 }
 
 pub(super) fn search_for(state: &Shared, query: &str) {
@@ -693,7 +684,7 @@ pub(super) fn discard(state: &Shared) {
     }
     let first = position_of(&state.borrow().list_store, &paths[0]);
     let mut gone = Discarded::default();
-    let mut failed = None;
+    let mut failed: Option<(usize, String)> = None;
     let mut name = String::new();
     for path in &paths {
         let mut borrowed = state.borrow_mut();
@@ -703,19 +694,27 @@ pub(super) fn discard(state: &Shared) {
             config,
             ..
         } = &mut *borrowed;
-        if let Some(note) = store.find_by_path(path) {
-            name = note.display_title().to_owned();
-        }
+        let title = store
+            .find_by_path(path)
+            .map(|note| note.display_title().to_owned());
         match store.delete_note(path, |path| gone.take(path)) {
-            Ok(()) => editor.forget(path, config),
-            Err(error) => failed = Some(error),
+            Ok(()) => {
+                name = title.unwrap_or_default();
+                editor.forget(path, config);
+            }
+            Err(error) => {
+                let count = failed.map_or(0, |(count, _)| count);
+                failed = Some((count + 1, error.to_string()));
+            }
         }
     }
     populate(state);
     // The next note takes the place, so a list can be worked through.
     let left = state.borrow().list_store.n_items();
-    if failed.is_none() && left > 0 {
-        let next = first.map(|first| (first as u32).min(left - 1));
+    if !gone.paths.is_empty() {
+        let next = first
+            .filter(|_| left > 0)
+            .map(|first| (first as u32).min(left - 1));
         apply_selection(state, next);
         let actions = state
             .borrow_mut()
@@ -723,22 +722,38 @@ pub(super) fn discard(state: &Shared) {
             .on_external_selection(next.map(|next| next as usize));
         apply_actions(state, actions);
     }
-    let undo = gone.can_restore();
-    let count = gone.paths.len();
-    let borrowed = state.borrow();
-    match failed {
-        Some(error) => borrowed
-            .editor
-            .message(&format!("Could not move the note to the trash. {error}")),
-        None if count == 1 => borrowed
-            .editor
-            .notice(&format!("“{name}” is in the trash."), undo),
-        None => borrowed
-            .editor
-            .notice(&format!("{count} notes are in the trash."), undo),
+    let mut borrowed = state.borrow_mut();
+    let said = trashed(&name, gone.paths.len(), failed.as_ref());
+    if failed.is_some() {
+        borrowed.editor.problem(&said, gone.can_restore());
+    } else {
+        borrowed.editor.notice(&said, gone.can_restore());
     }
-    drop(borrowed);
-    state.borrow_mut().discarded = Some(gone);
+    borrowed.discarded = (!gone.paths.is_empty()).then_some(gone);
+}
+
+/// What happened to the notes sent to the Trash. `name` is the last
+/// one that got there.
+fn trashed(name: &str, moved: usize, failed: Option<&(usize, String)>) -> String {
+    let there = match moved {
+        0 => String::new(),
+        1 => format!("“{name}” is in the trash."),
+        count => format!("{count} notes are in the trash."),
+    };
+    match failed {
+        None => there,
+        Some((count, error)) => {
+            let left = match count {
+                1 => "Could not move one note there".to_owned(),
+                count => format!("Could not move {count} notes there"),
+            };
+            if moved == 0 {
+                format!("{}. {error}", left.replace("there", "to the trash"))
+            } else {
+                format!("{there} {left}. {error}")
+            }
+        }
+    }
 }
 
 pub(super) fn undo_discard(state: &Shared) {
@@ -761,7 +776,7 @@ pub(super) fn undo_discard(state: &Shared) {
 
 #[cfg(test)]
 mod tests {
-    use super::{SLOTS, free_slot, shown_tag};
+    use super::{SLOTS, free_slot, shown_tag, trashed};
 
     #[test]
     fn a_tag_click_shows_adds_or_clears() {
@@ -789,5 +804,26 @@ mod tests {
         assert_eq!(free_slot(&used(&["1", "3"])), Some("2"));
         assert_eq!(free_slot(&used(&SLOTS[..9])), Some("0"));
         assert_eq!(free_slot(&used(&SLOTS)), None);
+    }
+
+    #[test]
+    fn a_partial_move_says_both_halves() {
+        let failed = |count| (count, "It is gone.".to_owned());
+        for (moved, failed, said) in [
+            (1, None, "“A” is in the trash."),
+            (3, None, "3 notes are in the trash."),
+            (
+                1,
+                Some(failed(1)),
+                "“A” is in the trash. Could not move one note there. It is gone.",
+            ),
+            (
+                0,
+                Some(failed(2)),
+                "Could not move 2 notes to the trash. It is gone.",
+            ),
+        ] {
+            assert_eq!(trashed("A", moved, failed.as_ref()), said);
+        }
     }
 }

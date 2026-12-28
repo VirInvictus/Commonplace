@@ -434,9 +434,6 @@ impl Store {
             );
             match written {
                 Ok(path) => {
-                    if let Some(stem) = path.file_stem() {
-                        stems.push(stem.to_string_lossy().to_lowercase());
-                    }
                     held.insert(text.as_str().to_owned());
                     let mut note = build_note(path.clone(), &text);
                     update_note_body(&mut note, text.as_str());
@@ -611,7 +608,7 @@ fn update_note_body(note: &mut Note, body: &str) {
 /// advisory lock on the directory itself, so there is no lock file. A
 /// filesystem without locks, or a holder that will not let go, does
 /// not stop a save: the snapshot check still stands.
-fn take_turn(folder: &Path) -> Option<fs::File> {
+pub(crate) fn take_turn(folder: &Path) -> Option<fs::File> {
     let folder = fs::File::open(folder).ok()?;
     let started = std::time::Instant::now();
     loop {
@@ -649,22 +646,79 @@ fn write_new_note(
             .and_then(|file| file.set_modified(modified))
             .map_err(staging_error)?;
     }
+    publish_named(&staged, directory, title, extension, stems)
+        .map_err(|(path, source)| WriteError::Io { path, source })
+}
+
+/// Put a staged file in the folder under the first name for `title`
+/// that nothing has.
+fn publish_named(
+    staged: &StagedNote,
+    directory: &Path,
+    title: &str,
+    extension: &str,
+    stems: &mut Vec<String>,
+) -> Result<PathBuf, (PathBuf, io::Error)> {
     loop {
         let filename = derive_filename(title, extension, |candidate| {
             stems.contains(&candidate.to_lowercase())
         });
         let path = directory.join(&filename);
-        match publish_new_note(&staged.path, &path) {
+        let published = publish_new_note(&staged.path, &path);
+        // A collision is remembered too, even if the other entry
+        // vanishes before the next attempt.
+        let stem = path.file_stem().expect("derived filename has a stem");
+        stems.push(stem.to_string_lossy().to_lowercase());
+        match published {
             Ok(()) => return Ok(path),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                // Remember collisions even if the other entry vanishes
-                // before the next attempt.
-                let stem = path.file_stem().expect("derived filename has a stem");
-                stems.push(stem.to_string_lossy().to_lowercase());
-            }
-            Err(source) => return Err(WriteError::Io { path, source }),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err((path, error)),
         }
     }
+}
+
+/// Write one exported file under a free name. Exports can be made
+/// again, so they do not wait for the disk.
+pub(crate) fn write_export(
+    directory: &Path,
+    title: &str,
+    extension: &str,
+    content: &str,
+    stems: &mut Vec<String>,
+) -> io::Result<PathBuf> {
+    let staged = StagedNote::write(directory, content.as_bytes(), false)?;
+    publish_named(&staged, directory, title, extension, stems).map_err(|(_, error)| error)
+}
+
+/// The names taken in a folder by files of one kind.
+pub(crate) fn stems_of(directory: &Path, extension: &str) -> Vec<String> {
+    let entries = fs::read_dir(directory).into_iter().flatten().flatten();
+    entries
+        .map(|entry| PathBuf::from(entry.file_name()))
+        .filter(|name| {
+            name.extension()
+                .is_some_and(|end| end.eq_ignore_ascii_case(extension))
+        })
+        .filter_map(|name| Some(name.file_stem()?.to_string_lossy().to_lowercase()))
+        .collect()
+}
+
+/// Replace a file that is not a note in one step, where it really
+/// lives. A folder that takes no new file, or a file that is a mount
+/// of its own, gets a plain write.
+pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let replaced =
+        StagedNote::new(target.parent().unwrap_or(Path::new(".")), bytes).and_then(|staged| {
+            if target.exists() {
+                staged.keep_mode(&target)?;
+            }
+            fs::rename(&staged.path, &target)
+        });
+    replaced.or_else(|error| match error.kind() {
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ResourceBusy => fs::write(&target, bytes),
+        _ => Err(error),
+    })
 }
 
 /// Put the staged file in the note's place, unless the note changed
@@ -868,14 +922,26 @@ struct StagedNote {
 
 impl StagedNote {
     fn new(dir: &Path, bytes: &[u8]) -> io::Result<Self> {
+        Self::write(dir, bytes, true)
+    }
+
+    fn write(dir: &Path, bytes: &[u8], durable: bool) -> io::Result<Self> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let count = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let unique = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let path = dir.join(format!("{TEMP_PREFIX}{}-{unique}.tmp", std::process::id()));
+        let path = dir.join(format!(
+            "{TEMP_PREFIX}{}-{unique}-{count}.tmp",
+            std::process::id()
+        ));
         let mut file = fs::File::create_new(&path)?;
         let staged = Self { path };
-        let written = file.write_all(bytes).and_then(|()| file.sync_all());
+        let written = file.write_all(bytes).and_then(|()| match durable {
+            true => file.sync_all(),
+            false => Ok(()),
+        });
         drop(file);
         written?;
         Ok(staged)

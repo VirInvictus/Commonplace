@@ -437,22 +437,22 @@ impl FieldModel {
     pub fn on_external_selection(&mut self, position: Option<usize>) -> Vec<Action> {
         self.selected = position;
         let mut actions = Vec::new();
-        if let Some(position) = position {
-            if let Some(row) = self.view.get(position) {
-                self.current = Some(row.path.clone());
-                if self.text != self.typed_text && self.text != row.title {
-                    self.text = self.typed_text.clone();
-                    actions.push(Action::SetText {
-                        text: self.text.clone(),
-                        select: None,
-                    });
-                }
-                // Selection by filtering captures the typed search
-                // (m:1837-1838: not from typing itself, not a create).
-                let typed = self.typed_text.clone();
-                self.set_snapback_string(&typed);
-            }
-        } else {
+        let row = position.and_then(|position| self.view.get(position));
+        let shown = row.is_some_and(|row| row.title == self.text);
+        if self.text != self.typed_text && !shown && (row.is_some() || position.is_none()) {
+            self.text = self.typed_text.clone();
+            actions.push(Action::SetText {
+                text: self.text.clone(),
+                select: None,
+            });
+        }
+        if let Some(row) = row {
+            self.current = Some(row.path.clone());
+            // Selection by filtering captures the typed search
+            // (m:1837-1838: not from typing itself, not a create).
+            let typed = self.typed_text.clone();
+            self.set_snapback_string(&typed);
+        } else if position.is_none() {
             self.current = None;
         }
         actions.push(Action::SaveRestore {
@@ -747,6 +747,17 @@ mod tests {
                 .iter()
                 .any(|a| matches!(a, Action::SaveRestore { .. }))
         );
+    }
+
+    #[test]
+    fn a_completed_ending_goes_with_its_note() {
+        let mut model = FieldModel::new(None);
+        model.on_text_changed("alph");
+        let _ = feed(&mut model);
+        assert_eq!(model.text(), "Alpha Note");
+        let actions = model.on_external_selection(None);
+        assert_eq!(model.text(), "alph");
+        assert!(matches!(&actions[0], Action::SetText { text, .. } if text == "alph"));
     }
 
     #[test]

@@ -9,6 +9,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::store::{replace_file, take_turn};
+
 /// The default notes folder [CP; upstream's default was an
 /// app-support dir]: `~` expands against `$HOME` at use time.
 pub const DEFAULT_NOTES_DIR: &str = "~/Documents/Notes";
@@ -243,14 +245,12 @@ impl Config {
         }
     }
 
-    /// Write the config atomically-enough for a config file: create
-    /// the parent, then write. Note files carry the atomicity
-    /// invariant; this does not.
+    /// Write the config in one step, making its folder if need be.
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(ConfigError::Io)?;
         }
-        fs::write(path, write_config(self)).map_err(ConfigError::Io)
+        replace_file(path, write_config(self).as_bytes()).map_err(ConfigError::Io)
     }
 
     /// Save what changed since `base`, the config as it was last read
@@ -259,6 +259,9 @@ impl Config {
     /// Returns what the file holds after. A file that no longer parses
     /// is left alone.
     pub fn save_changes(&self, base: &Config, path: &Path) -> Result<Config, ConfigError> {
+        let folder = path.parent().unwrap_or(Path::new("."));
+        fs::create_dir_all(folder).map_err(ConfigError::Io)?;
+        let _turn = take_turn(folder);
         let mut now = Config::load(path)?;
         let pick = |ours: &Option<String>, base: &Option<String>, now: &mut Option<String>| {
             if ours != base {
@@ -463,5 +466,32 @@ mod tests {
             config.notes_dir(),
             PathBuf::from(home).join("Documents/Notes")
         );
+    }
+
+    /// Settings changed from several places at once are all kept, from
+    /// the first write on (#11).
+    #[test]
+    fn changes_made_at_once_are_all_kept() {
+        let folder = std::env::temp_dir().join(format!("commonplace-turns-{}", std::process::id()));
+        let path = folder.join("config.toml");
+        std::thread::scope(|scope| {
+            for writer in 0..4 {
+                let path = &path;
+                scope.spawn(move || {
+                    for step in 0..5 {
+                        let base = Config::default();
+                        let mut ours = base.clone();
+                        ours.extra_keys
+                            .push((format!("key_{writer}_{step}"), "x".into()));
+                        ours.save_changes(&base, path).unwrap();
+                    }
+                });
+            }
+        });
+        let kept = Config::load(&path).unwrap();
+        let left = fs::read_dir(&folder).unwrap().count();
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(kept.extra_keys.len(), 20, "{:?}", kept.extra_keys);
+        assert_eq!(left, 1, "no staging files stay behind");
     }
 }

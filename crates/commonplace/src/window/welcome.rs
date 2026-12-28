@@ -56,7 +56,10 @@ pub(super) fn show(app: &Application, folder: &Path, reason: &str) -> Applicatio
         .default_height(520)
         .build();
     window.add_css_class("commonplace");
-    let config = Config::load(&Config::xdg_path()).unwrap_or_default();
+    let (config, unread) = match Config::load(&Config::xdg_path()) {
+        Ok(config) => (config, None),
+        Err(error) => (Config::default(), Some(super::unread_settings(&error))),
+    };
     let prefs = Prefs::read(&config);
     Look::choose(&prefs).0.install(&prefs);
     // The desktop may say light or dark only after the window is up.
@@ -64,12 +67,20 @@ pub(super) fn show(app: &Application, folder: &Path, reason: &str) -> Applicatio
     vir_gtk::portal::connect_dark_changed(&window, move |_| {
         Look::choose(&dressed).0.install(&dressed);
     });
-    let words = words(
-        folder,
-        &glib::home_dir(),
-        config.notes_dir.is_some(),
-        reason,
-    );
+    let words = match unread {
+        Some(unread) => Words {
+            title: "The settings did not open".into(),
+            text: unread,
+            first: ("Try again".into(), false),
+            second: "Choose a folder…",
+        },
+        None => words(
+            folder,
+            &glib::home_dir(),
+            config.notes_dir.is_some(),
+            reason,
+        ),
+    };
 
     let line = |text: &str, class: &str| {
         let label = Label::builder()
@@ -117,11 +128,16 @@ pub(super) fn show(app: &Application, folder: &Path, reason: &str) -> Applicatio
             said.set_text(&format!("Could not make the folder. {error}"));
             return;
         }
+        // The settings may have been repaired, or name another folder.
+        let place = match Config::load(&Config::xdg_path()) {
+            Ok(config) => config.notes_dir(),
+            Err(error) => return said.set_text(&super::unread_settings(&error)),
+        };
         if let Err(error) = std::fs::read_dir(&place) {
             said.set_text(&format!("Still not there: {}.", super::reason(&error)));
             return;
         }
-        open(&app, &here, place.clone());
+        open(&app, &here, place);
     });
 
     let (here, app_ref, said) = (window.downgrade(), app.downgrade(), trouble);
@@ -152,12 +168,16 @@ pub(super) fn show(app: &Application, folder: &Path, reason: &str) -> Applicatio
 
 fn remember(folder: &Path) -> Result<(), String> {
     let path = Config::xdg_path();
-    let mut config = Config::load(&path).unwrap_or_default();
+    let mut config = Config::load(&path).map_err(|error| super::unread_settings(&error))?;
+    let before = config.clone();
     config.notes_dir = Some(folder.to_string_lossy().into_owned());
     let mut collections = Collections::from_config(&config);
     collections.active = 0;
     collections.write(&mut config);
-    config.save(&path).map_err(|error| error.to_string())
+    config
+        .save_changes(&before, &path)
+        .map(drop)
+        .map_err(|error| error.to_string())
 }
 
 /// Swap this window for the real one.

@@ -9,10 +9,10 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use commonplace_core::config::Config;
-use commonplace_core::export::{ExportFormat, export_note_to_dir, export_store_to_dir};
+use commonplace_core::export::{ExportFormat, export_notes_to_dir, export_store_to_dir};
 use commonplace_core::render::{NoteTransclusions, Renderer};
 use commonplace_core::search::{FilterState, SortColumn, SortOptions};
-use commonplace_core::store::{Store, load_folder};
+use commonplace_core::store::{LoadOutcome, Store, load_folder};
 use commonplace_core::tags::TagIndex;
 
 use crate::args::{Invocation, SortArg, Verb};
@@ -408,14 +408,21 @@ fn append(env: &Env, invocation: &Invocation) -> VerbOutput {
     // is refused then, and the append starts over on the new text.
     let mut tries = 0;
     loop {
-        let mut store = match load_folder(&folder) {
-            Ok(outcome) => outcome.store,
+        let LoadOutcome {
+            mut store,
+            warnings,
+        } = match load_folder(&folder) {
+            Ok(outcome) => outcome,
             Err(e) => return VerbOutput::trouble(vec![format!("{e}")]),
         };
         let Some(index) = resolved(&store, &query) else {
             return VerbOutput::trouble(vec![format!("no note matches `{query}`")]);
         };
         let seen = store.notes()[index].clone();
+        // It is listed as an empty note, and is not one.
+        if let Some(unread) = warnings.iter().find(|warning| warning.path() == seen.path) {
+            return VerbOutput::trouble(vec![format!("append: nothing was written. {unread}")]);
+        }
         let mut body = seen.body.as_str().to_owned();
         if !body.is_empty() && !body.ends_with('\n') {
             body.push('\n');
@@ -466,19 +473,8 @@ fn export(env: &Env, invocation: &Invocation) -> VerbOutput {
             Ok(view) => view,
             Err(e) => return VerbOutput::trouble(vec![format!("query error: {e}")]),
         };
-        let mut written = Vec::new();
-        let mut skipped = Vec::new();
-        for index in view {
-            let note = ctx.store.notes()[index].clone();
-            match export_note_to_dir(&ctx.store, &note, &out_dir, format, &ComrakRenderer) {
-                Ok(path) => written.push(path),
-                Err(e) => skipped.push(commonplace_core::export::SkippedExport {
-                    title: note.display_title().to_owned(),
-                    reason: format!("{e:?}"),
-                }),
-            }
-        }
-        Ok(commonplace_core::export::ExportOutcome { written, skipped })
+        let notes = view.into_iter().map(|index| &ctx.store.notes()[index]);
+        export_notes_to_dir(&ctx.store, notes, &out_dir, format, &ComrakRenderer)
     };
     match result {
         Ok(outcome) => {
@@ -631,10 +627,11 @@ fn config(env: &Env, invocation: &Invocation) -> VerbOutput {
                 json: None,
             };
         }
+        let before = config.clone();
         apply_key(&mut config, key, value.cloned());
         let path = &env.config_path;
-        return match config.save(path) {
-            Ok(()) if flags.json => VerbOutput::json_success(
+        return match config.save_changes(&before, path) {
+            Ok(_) if flags.json => VerbOutput::json_success(
                 "config",
                 vec![
                     ("action", Json::Str(action.to_owned())),
@@ -643,7 +640,7 @@ fn config(env: &Env, invocation: &Invocation) -> VerbOutput {
                 ],
                 Vec::new(),
             ),
-            Ok(()) => VerbOutput::ok(format!("wrote {}\n", path.display())),
+            Ok(_) => VerbOutput::ok(format!("wrote {}\n", path.display())),
             Err(e) => VerbOutput::trouble(vec![format!("{e}")]),
         };
     }

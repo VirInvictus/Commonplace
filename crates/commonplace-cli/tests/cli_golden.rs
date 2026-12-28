@@ -675,3 +675,44 @@ fn sort_flags_change_list_order() {
         .collect();
     assert_eq!(titles, vec!["Gamma", "Beta", "Alpha"]);
 }
+
+/// A note that is not text loads as an empty placeholder, and nothing
+/// may be written over it (#13).
+#[test]
+fn append_leaves_a_note_it_cannot_read_alone() {
+    let sandbox = Sandbox::new("undecodable");
+    let legacy = sandbox.notes.join("Legacy.txt");
+    let bytes = b"\xff\xfeF\x00i\x00l\x00e\x00";
+    fs::write(&legacy, bytes).unwrap();
+
+    let (exit, stdout, stderr) =
+        sandbox.run(&["append", "Untitled Note", "--text", "new text", "--json"]);
+    assert_eq!(exit, Exit::Trouble);
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(
+        stderr[0].contains("Legacy.txt") && stderr[0].contains("UTF-8"),
+        "{stderr:?}"
+    );
+    assert_eq!(fs::read(&legacy).unwrap(), bytes);
+
+    let sandbox = Sandbox::new("blank");
+    fs::write(sandbox.notes.join("Blank.md"), "").unwrap();
+    let (exit, _, stderr) = sandbox.run(&["append", "Untitled Note", "--text", "first"]);
+    assert_eq!(exit, Exit::Ok, "{stderr:?}");
+    assert_eq!(
+        fs::read_to_string(sandbox.notes.join("Blank.md")).unwrap(),
+        "first\n"
+    );
+}
+
+/// A setting made in the CLI keeps everything it does not name, and a
+/// file that does not parse is never replaced (#11).
+#[test]
+fn config_never_replaces_a_file_it_cannot_read() {
+    let sandbox = Sandbox::new("broken-config");
+    let broken = "notes_dir = \"/somewhere\nnot toml at all\n";
+    fs::write(&sandbox.config, broken).unwrap();
+    let (exit, _, stderr) = sandbox.run(&["config", "--set", "saved.1", "x"]);
+    assert_eq!(exit, Exit::Trouble, "{stderr:?}");
+    assert_eq!(fs::read_to_string(&sandbox.config).unwrap(), broken);
+}

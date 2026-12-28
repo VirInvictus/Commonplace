@@ -221,7 +221,7 @@ pub fn parse(argv: &[String]) -> Result<Invocation, ParseError> {
     }
 
     check_positionals(verb, &positionals)?;
-    check_flag_ownership(verb, &flags)?;
+    check_flag_ownership(verb, &flags, &positionals)?;
     Ok(Invocation {
         verb,
         flags,
@@ -267,92 +267,102 @@ fn check_positionals(verb: Verb, positionals: &[String]) -> Result<(), ParseErro
     Ok(())
 }
 
-/// Which flags each verb accepts; a flag that belongs to another verb
-/// is a usage error rather than silent ignoring.
-fn check_flag_ownership(verb: Verb, flags: &Flags) -> Result<(), ParseError> {
-    let bad = |flag: &'static str| {
-        Err(ParseError::FlagNotForVerb {
-            flag,
-            verb: verb.name(),
-        })
-    };
-    let wrong_content_flag = match verb {
-        Verb::New if flags.text.is_some() => Some(("--text", "use --body or --stdin with new")),
-        Verb::Append if flags.body.is_some() => {
-            Some(("--body", "use --text or --stdin with append"))
-        }
-        _ => None,
-    };
-    if let Some((flag, reason)) = wrong_content_flag {
+/// The flags a call may carry: all of them are used, since a flag that
+/// would be ignored is a usage error. `scheme` depends on its action.
+fn allowed_flags(verb: Verb, action: Option<&str>) -> &'static [&'static str] {
+    match verb {
+        Verb::Search => &["--json", "--dir", "--sort", "--reverse", "--saved"],
+        Verb::List => &["--json", "--dir", "--sort", "--reverse"],
+        Verb::Open | Verb::Cat | Verb::Render | Verb::Tags => &["--json", "--dir"],
+        Verb::New => &["--json", "--dir", "--body", "--stdin", "--tags"],
+        Verb::Append => &["--json", "--dir", "--text", "--stdin"],
+        Verb::Export => &[
+            "--json",
+            "--dir",
+            "--sort",
+            "--reverse",
+            "--out",
+            "--format",
+        ],
+        Verb::Config => &["--json", "--get", "--set", "--unset"],
+        Verb::Completions => &["--json"],
+        Verb::Scheme => match action {
+            Some("make") => &[
+                "--json", "--dir", "--title", "--txt", "--stdin", "--tags", "--html", "--url",
+            ],
+            Some("markdownify") => &["--json", "--dir", "--html", "--url"],
+            _ => &["--json", "--dir"],
+        },
+    }
+}
+
+fn given_flags(flags: &Flags) -> impl Iterator<Item = &'static str> {
+    [
+        ("--json", flags.json),
+        ("--dir", flags.dir.is_some()),
+        ("--sort", flags.sort.is_some()),
+        ("--reverse", flags.reverse),
+        ("--out", flags.out.is_some()),
+        ("--format", flags.format.is_some()),
+        ("--body", flags.body.is_some()),
+        ("--text", flags.text.is_some()),
+        ("--stdin", flags.stdin),
+        ("--saved", flags.saved.is_some()),
+        ("--get", flags.get.is_some()),
+        ("--set", flags.set.is_some()),
+        ("--unset", flags.unset.is_some()),
+        ("--title", flags.title.is_some()),
+        ("--txt", flags.txt.is_some()),
+        ("--tags", flags.tags.is_some()),
+        ("--html", flags.html.is_some()),
+        ("--url", flags.url.is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(flag, given)| given.then_some(flag))
+}
+
+fn check_flag_ownership(
+    verb: Verb,
+    flags: &Flags,
+    positionals: &[String],
+) -> Result<(), ParseError> {
+    let action = (verb == Verb::Scheme)
+        .then(|| positionals.first().map(String::as_str))
+        .flatten();
+    let allowed = allowed_flags(verb, action);
+    if let Some(flag) = given_flags(flags).find(|flag| !allowed.contains(flag)) {
+        // The option for a note's text has a name of its own per verb.
+        let instead = match (verb, flag) {
+            (Verb::New, "--text") => "use --body or --stdin with new",
+            (Verb::Append, "--body") => "use --text or --stdin with append",
+            (Verb::Scheme, "--body" | "--text") if action == Some("make") => {
+                "use --txt or --stdin with scheme make"
+            }
+            _ => {
+                let verb = match action {
+                    Some("find") => "scheme find",
+                    Some("make") => "scheme make",
+                    Some("markdownify") => "scheme markdownify",
+                    _ => verb.name(),
+                };
+                return Err(ParseError::FlagNotForVerb { flag, verb });
+            }
+        };
         return Err(ParseError::BadFlagValue {
             flag: flag.to_owned(),
-            reason: reason.to_owned(),
+            reason: instead.to_owned(),
         });
     }
-    match verb {
-        Verb::Search => {
-            if flags.out.is_some() {
-                return bad("--out");
-            }
-            if flags.format.is_some() {
-                return bad("--format");
-            }
-        }
-        Verb::List => {
-            if flags.saved.is_some() {
-                return bad("--saved");
-            }
-        }
-        Verb::Open | Verb::Cat => {
-            if flags.sort.is_some() || flags.reverse {
-                return bad("--sort");
-            }
-            if flags.out.is_some() {
-                return bad("--out");
-            }
-        }
-        Verb::New => {
-            if flags.sort.is_some() || flags.reverse {
-                return bad("--sort");
-            }
-        }
-        Verb::Append => {
-            if flags.sort.is_some() || flags.reverse {
-                return bad("--sort");
-            }
-        }
-        Verb::Export => {
-            if flags.saved.is_some() {
-                return bad("--saved");
-            }
-        }
-        Verb::Tags | Verb::Render => {
-            if flags.sort.is_some() || flags.reverse {
-                return bad("--sort");
-            }
-            if flags.out.is_some() {
-                return bad("--out");
-            }
-        }
-        Verb::Config => {
-            let set = flags.set.is_some() as u8 + flags.unset.is_some() as u8;
-            if set > 1 {
-                return Err(ParseError::BadFlagValue {
-                    flag: "--set/--unset".to_owned(),
-                    reason: "only one of --set/--unset per call".to_owned(),
-                });
-            }
-        }
-        Verb::Completions => {
-            if flags.dir.is_some() {
-                return bad("--dir");
-            }
-        }
-        Verb::Scheme => {
-            if flags.sort.is_some() {
-                return bad("--sort");
-            }
-        }
+    let changes = [
+        flags.get.is_some(),
+        flags.set.is_some(),
+        flags.unset.is_some(),
+    ];
+    if changes.iter().filter(|given| **given).count() > 1 {
+        return Err(ParseError::BadFlagValue {
+            flag: "--get/--set/--unset".to_owned(),
+            reason: "only one of them per call".to_owned(),
+        });
     }
     Ok(())
 }
@@ -413,5 +423,62 @@ mod tests {
         assert!(parse(&argv(&["search", "--saved", "0"])).is_ok());
         assert!(parse(&argv(&["search", "--saved", "10"])).is_err());
         assert!(parse(&argv(&["search", "--saved", "x"])).is_err());
+    }
+
+    /// Every flag a call names is used, or the call is refused before
+    /// anything is written (#14).
+    #[test]
+    fn a_flag_that_would_be_ignored_is_refused() {
+        for call in [
+            &["scheme", "make", "--title", "A", "--body", "b"][..],
+            &["scheme", "make", "--title", "A", "--text", "b"],
+            &["scheme", "find", "First", "--title", "A"],
+            &["scheme", "find", "First", "--reverse"],
+            &["config", "--get", "saved.2", "--set", "saved.2", "x"],
+            &["config", "--get", "saved.2", "--unset", "saved.2"],
+            &["config", "--set", "saved.2", "x", "--unset", "saved.2"],
+            &["config", "--dir", "/tmp"],
+            &["search", "x", "--body", "b"],
+            &["search", "x", "--stdin"],
+            &["list", "--title", "A"],
+            &["open", "x", "--saved", "1"],
+            &["cat", "x", "--reverse"],
+            &["new", "x", "--title", "A"],
+            &["append", "x", "--tags", "a"],
+            &["export", "--stdin"],
+            &["tags", "--format", "html"],
+            &["render", "x", "--format", "html"],
+            &["completions", "zsh", "--dir", "/tmp"],
+        ] {
+            let refused = parse(&argv(call));
+            assert!(
+                matches!(
+                    refused,
+                    Err(ParseError::FlagNotForVerb { .. } | ParseError::BadFlagValue { .. })
+                ),
+                "{call:?}: {refused:?}"
+            );
+        }
+        for call in [
+            &[
+                "scheme", "make", "--title", "A", "--txt", "b", "--tags", "c", "--json",
+            ][..],
+            &["scheme", "make", "--title", "A", "--stdin", "--dir", "/tmp"],
+            &["scheme", "make", "--title", "A", "--html", "<p>"],
+            &["scheme", "markdownify", "--url", "https://example.org"],
+            &["scheme", "find", "First", "--dir", "/tmp", "--json"],
+            &["config", "--get", "saved.2", "--json"],
+            &["config", "--set", "saved.2", "x"],
+            &["config", "--unset", "saved.2"],
+            &["search", "--saved", "1", "--sort", "title", "--reverse"],
+            &[
+                "export", "x", "--sort", "title", "--out", "o", "--format", "html",
+            ],
+            &["new", "x", "--body", "b", "--tags", "a"],
+            &["append", "x", "--stdin"],
+            &["completions", "zsh", "--json"],
+        ] {
+            assert!(parse(&argv(call)).is_ok(), "{call:?}");
+        }
     }
 }

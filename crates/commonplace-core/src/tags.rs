@@ -120,8 +120,10 @@ fn clean_tag(tag: &str) -> String {
 pub fn edit_tags(body: &str, add: &[String], remove: &[String]) -> String {
     let add: Vec<String> = add.iter().map(|tag| clean_tag(tag)).collect();
     let adding = |tag: &str| add.iter().any(|new| fold(new) == fold(tag));
-    let removing =
-        |tag: &str| !adding(tag) && remove.iter().any(|old| fold(&clean_tag(old)) == fold(tag));
+    let removing = |tag: &str| {
+        let named = |old: &String| fold(old) == fold(tag) || fold(&clean_tag(old)) == fold(tag);
+        !adding(tag) && remove.iter().any(named)
+    };
 
     let block = metadata::text_offset(body);
     let listed = metadata::parse_metadata(&body[..block]).metadata.tags();
@@ -159,6 +161,21 @@ pub fn edit_tags(body: &str, add: &[String], remove: &[String]) -> String {
     write_tags(&body[..block], &tags, body) + &text
 }
 
+/// A tag as a value in a YAML list, quoted unless it is plainly text.
+fn list_value(tag: &str) -> String {
+    const WORDS: [&str; 9] = ["true", "false", "null", "yes", "no", "on", "off", "y", "n"];
+    let plain = tag.starts_with(char::is_alphabetic)
+        && tag
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, ' ' | '-' | '_' | '/' | '.'))
+        && !WORDS.contains(&tag.to_lowercase().as_str());
+    if plain {
+        tag.to_owned()
+    } else {
+        format!("\"{}\"", tag.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+}
+
 /// A metadata block with its `Tags:` value replaced.
 fn write_tags(block: &str, tags: &[String], body: &str) -> String {
     let first = body.split_inclusive('\n').next().unwrap_or_default();
@@ -191,8 +208,10 @@ fn write_tags(block: &str, tags: &[String], body: &str) -> String {
                 .find(|&line| !metadata::continues_value(&bare(lines[line])))
                 .unwrap_or(end);
             let (key, old) = lines[at].split_once(':').expect("a key line has a colon");
-            let line = if old.trim().starts_with('[') {
-                format!("{key}: [{value}]{newline}")
+            // Only a list can hold a value with a comma in it.
+            let line = if old.trim().starts_with('[') || tags.iter().any(|tag| tag.contains(',')) {
+                let values: Vec<String> = tags.iter().map(|tag| list_value(tag)).collect();
+                format!("{key}: [{}]{newline}", values.join(", "))
             } else {
                 format!("{key}: {value}{newline}")
             };
@@ -528,5 +547,41 @@ mod tests {
         let index = store.tag_index();
         assert_eq!(index.notes_for("STARTREK"), [0, 1]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One value in a YAML list stays one value (#25).
+    #[test]
+    fn quoted_list_tags_survive_an_edit() {
+        let names = |body: &str| metadata::parse_metadata(body).metadata.tags();
+        let add = |body: &str, tag: &str| edit_tags(body, &[tag.into()], &[]);
+        let trip =
+            "---\nTitle: Trip\nTags: [\"New York, NY\", travel]\nMood: x, \"y\"\n---\nbody\n";
+        assert_eq!(names(trip), ["New York, NY", "travel"]);
+
+        let more = add(trip, "museum");
+        assert_eq!(names(&more), ["New York, NY", "travel", "museum"]);
+        assert_eq!(
+            more,
+            trip.replace("travel]", "travel, museum]"),
+            "nothing else changes"
+        );
+        let less = edit_tags(&more, &[], &["travel".into()]);
+        assert_eq!(names(&less), ["New York, NY", "museum"]);
+        let gone = edit_tags(&less, &[], &["New York, NY".into()]);
+        assert_eq!(names(&gone), ["museum"]);
+
+        // The other spellings, and values that YAML would read as
+        // something other than text.
+        let single = "---\ntags: ['it''s, fine', \"2024\", \"a \\\"b\\\"\"]\n---\n\nx";
+        assert_eq!(names(single), ["it's, fine", "2024", "a \"b\""]);
+        let kept = add(single, "z");
+        assert_eq!(names(&kept), ["it's, fine", "2024", "a \"b\"", "z"]);
+        assert!(kept.contains("\"2024\""), "{kept}");
+        let dashed = "---\ntags:\n  - \"Paris, TX\"\n  - food\n---\n\nx";
+        assert_eq!(names(dashed), ["Paris, TX", "food"]);
+        assert_eq!(names(&add(dashed, "z")), ["Paris, TX", "food", "z"]);
+
+        // Plain MultiMarkdown lists read and write as before.
+        assert_eq!(add("Tags: a, b\n\nx", "c"), "Tags: a, b, c\n\nx");
     }
 }

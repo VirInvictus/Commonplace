@@ -133,7 +133,10 @@ struct Chrome {
 /// keeps its selection through the first populate.
 pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
     let config_path = Config::xdg_path();
-    let config = Config::load(&config_path).unwrap_or_default();
+    let (config, unread) = match Config::load(&config_path) {
+        Ok(config) => (config, None),
+        Err(error) => (Config::default(), Some(unread_settings(&error))),
+    };
     let mut collections = Collections::from_config(&config);
     let load = || {
         load_collection(
@@ -427,7 +430,7 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
             }
         });
     }
-    if let Some(trouble) = trouble {
+    if let Some(trouble) = unread.or(trouble) {
         state.borrow().editor.message(&trouble);
     }
     watch_themes(&state);
@@ -804,6 +807,15 @@ fn scroll_to(list: &ListView, position: Option<usize>) {
     }
 }
 
+/// The settings file is there and makes no sense. Nothing is written
+/// over it, so what it says can still be repaired.
+fn unread_settings(error: &impl std::fmt::Display) -> String {
+    format!(
+        "The settings in {} could not be read, and changes to them are not kept. {error}",
+        Config::xdg_path().display()
+    )
+}
+
 /// Why a folder did not open, without its name.
 fn reason(error: &std::io::Error) -> String {
     match error.kind() {
@@ -855,6 +867,9 @@ fn start_watching(state: &Shared) {
             };
             if state.borrow().folder != folder {
                 break;
+            }
+            if let Some(watch) = &mut state.borrow_mut().watch {
+                watch.follow();
             }
             reconcile_and_populate(&state);
         }

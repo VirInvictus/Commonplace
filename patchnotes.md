@@ -2,6 +2,31 @@
 
 Newest first.
 
+## v0.13.1 (2026-12-28): Keep exports, settings, and tags intact
+
+- Keep two exports that run at the same time from writing over each
+  other. Each file gets its own name, also beside one that differs only
+  in upper and lower case. (#10)
+- Write the settings file in one step, and let the CLI and the app
+  change it together. A settings file with a mistake in it is reported
+  and left as it is. (#11)
+- Offer Undo when only some of the selected notes could be moved to the
+  Trash, and say how many were. (#12)
+- Drop the filled-in part of a title from the field when that note is
+  gone or no longer selected.
+- Name the file and the reason when `append` meets a note that is not
+  UTF-8 text. Before v0.12.0 it replaced such a note. (#13)
+- Refuse CLI flags that a verb would ignore, such as `scheme make
+  --body` or `config --get` together with `--set`. (#14)
+- Keep watching a folder after another one takes its place. (#17)
+- Apply a Ctrl+clicked tag to the whole search when it uses OR, NOT, or
+  parentheses, and give the search back on the second click. (#21)
+- Export a filtered set of notes as one batch. (#22)
+- Read `{{` and `}}` as text when a line break comes between them, in
+  the CLI as in the preview. (#23)
+- Keep a quoted tag such as `"New York, NY"` whole when other tags in
+  its list change. (#25)
+
 ## v0.13.0 (2026-12-28): Install Commonplace like any other app
 
 - Install everything with one script: both programs, the icon, the

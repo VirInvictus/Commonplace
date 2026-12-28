@@ -142,6 +142,8 @@ window changes.
   `tests/convergence.rs` the several-writers proof. A new feature that
   reads the whole note on each edit joins the first; a new way to
   write a note joins the second.
+- A CLI flag goes in the parser and in `allowed_flags`, per verb. A
+  flag that would be ignored is an error.
 - Atomic writes only; the engine never leaves a half-written note.
   Rename publishes complete bytes to an unoccupied destination before
   removing the old path. It checks the source and each referrer

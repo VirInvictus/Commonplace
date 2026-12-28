@@ -151,46 +151,20 @@ fn expand_into(
         out.push_str(body);
         return;
     }
-    let mut scan = 0usize;
-    while let Some(open_rel) = body[scan..].find("{{") {
-        let open = scan + open_rel;
-        let interior_start = open + 2;
-        let Some(end_rel) = body[interior_start..].find("}}") else {
-            out.push_str(&body[scan..]);
-            return;
-        };
-        let interior_raw = &body[interior_start..interior_start + end_rel];
-        let close = interior_start + end_rel + 2;
-        let interior = interior_raw.trim();
-        let expandable = !interior.is_empty()
-            && !interior.contains('{')
-            && !interior.contains('}')
-            && !interior.contains('\n');
-        if !expandable {
-            // Invalid interior: the whole `{{...}}` span stays literal.
-            out.push_str(&body[scan..close]);
-            scan = close;
-            continue;
-        }
-        let key = crate::fold::fold(interior);
-        let resolved = if stack.contains(&key) {
-            // Cycle: the branch ends with the literal span.
-            None
-        } else {
-            resolve(interior)
-        };
-        match resolved {
+    let mut scan = 0;
+    while let Some((span, name)) = crate::links::next_transclusion(body, scan) {
+        out.push_str(&body[scan..span.start]);
+        scan = span.end;
+        let key = crate::fold::fold(name);
+        // A cycle ends the branch with the literal span.
+        let target = (!stack.contains(&key)).then(|| resolve(name)).flatten();
+        match target {
             Some(target) => {
-                out.push_str(&body[scan..open]);
                 stack.push(key);
                 expand_into(&target, resolve, stack, depth + 1, out);
                 stack.pop();
-                scan = close;
             }
-            None => {
-                out.push_str(&body[scan..close]);
-                scan = close;
-            }
+            None => out.push_str(&body[span]),
         }
     }
     out.push_str(&body[scan..]);

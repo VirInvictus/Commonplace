@@ -5,8 +5,10 @@
 //! reconcile pass (path + re-stat keying) is the truth that runs on
 //! it. The module is GTK-free so the watch behavior tests headless.
 
-use std::path::Path;
-use std::time::Duration;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use notify::RecursiveMode;
 use notify_debouncer_full::notify::RecommendedWatcher;
@@ -21,7 +23,39 @@ pub struct FolderMoved;
 /// The handle: dropping it stops watching. The debouncer must stay
 /// alive for the watcher to run (notify's watch is bound to it).
 pub struct WatchHandle {
-    _debouncer: Debouncer<RecommendedWatcher, RecommendedCache>,
+    debouncer: Debouncer<RecommendedWatcher, RecommendedCache>,
+    folder: PathBuf,
+    root: Option<Identity>,
+}
+
+/// Which folder this is, whatever its name. The creation time tells
+/// apart two that got the same number one after the other.
+type Identity = (u64, u64, Option<SystemTime>);
+
+fn identity(folder: &Path) -> Option<Identity> {
+    let about = fs::metadata(folder).ok()?;
+    Some((about.dev(), about.ino(), about.created().ok()))
+}
+
+impl WatchHandle {
+    /// Watch the folder that has the name now, when it is not the one
+    /// it was. The watch goes with the old folder when a sync or a
+    /// restore puts another in its place. Call this on every signal,
+    /// before reading the folder.
+    pub fn follow(&mut self) {
+        let now = identity(&self.folder);
+        if now.is_none() || now == self.root {
+            return;
+        }
+        let _ = self.debouncer.unwatch(&self.folder);
+        if self
+            .debouncer
+            .watch(&self.folder, RecursiveMode::Recursive)
+            .is_ok()
+        {
+            self.root = now;
+        }
+    }
 }
 
 /// Watch `folder` recursively; every debounced event batch (files
@@ -45,17 +79,19 @@ pub fn spawn(
             }
         },
     )?;
-    debouncer.watch(Path::new(folder), RecursiveMode::Recursive)?;
-    // Root-change reconfiguration (upstream's FSEvents root watcher,
-    // map §1.1): notify errors when the watched root disappears; the
-    // reconcile's missing-folder path handles that on the consumer
-    // side.
+    let root = identity(folder);
+    debouncer.watch(folder, RecursiveMode::Recursive)?;
+    // The parent says when the folder itself goes or comes back
+    // (upstream's FSEvents root watcher, map §1.1), and `follow` moves
+    // the watch.
     let _ = debouncer.watch(
         Path::new(folder.parent().unwrap_or(folder)),
         RecursiveMode::NonRecursive,
     );
     Ok(WatchHandle {
-        _debouncer: debouncer,
+        debouncer,
+        folder: folder.to_owned(),
+        root,
     })
 }
 
@@ -141,5 +177,42 @@ mod tests {
             "the remove signaled"
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A folder replaced by another of the same name is watched too,
+    /// also when the name was free for a while (#17).
+    #[test]
+    fn the_watch_follows_a_replaced_folder() {
+        let parent = scratch("replace");
+        let notes = parent.join("notes");
+        fs::create_dir(&notes).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut handle = spawn(&notes, Duration::from_millis(60), move |moved| {
+            let _ = tx.send(moved);
+        })
+        .unwrap();
+        let quiet = |rx: &mpsc::Receiver<FolderMoved>, handle: &mut WatchHandle| {
+            while rx.recv_timeout(Duration::from_millis(300)).is_ok() {
+                handle.follow();
+            }
+        };
+        for (round, pause) in [(0, 0), (1, 200)] {
+            fs::rename(&notes, parent.join(format!("old-{round}"))).unwrap();
+            std::thread::sleep(Duration::from_millis(pause));
+            fs::create_dir(&notes).unwrap();
+            assert!(
+                recv_signal(&rx, Duration::from_secs(5)),
+                "the swap signaled"
+            );
+            handle.follow();
+            quiet(&rx, &mut handle);
+            fs::write(notes.join("Second.md"), "x").unwrap();
+            assert!(
+                recv_signal(&rx, Duration::from_secs(5)),
+                "round {round}: a write in the new folder signaled"
+            );
+            quiet(&rx, &mut handle);
+        }
+        fs::remove_dir_all(&parent).unwrap();
     }
 }

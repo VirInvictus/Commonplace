@@ -20,6 +20,8 @@
 
 mod write;
 
+pub(crate) use write::{replace_file, stems_of, take_turn, write_export};
+
 pub use write::{
     CoalesceFire, DEFAULT_EXTENSION, FILENAME_CAP_BYTES, ImportReport, ImportedNote,
     ReconcileReport, RenamePreview, TEMP_PREFIX, WriteCoalescer, WriteError, derive_filename,
@@ -65,6 +67,14 @@ pub enum LoadWarning {
     /// cannot even be stat-ed are skipped (a broken symlink has no
     /// file to build a note from).
     ReadFailed { path: PathBuf, reason: String },
+}
+
+impl LoadWarning {
+    pub fn path(&self) -> &Path {
+        match self {
+            LoadWarning::InvalidUtf8 { path } | LoadWarning::ReadFailed { path, .. } => path,
+        }
+    }
 }
 
 impl fmt::Display for LoadWarning {

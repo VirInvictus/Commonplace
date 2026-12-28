@@ -50,20 +50,14 @@ impl Metadata {
         // The two YAML spellings, for notes shared with other apps.
         let listed = value.strip_prefix('[').and_then(|v| v.strip_suffix(']'));
         let dashed = value.strip_prefix("- ");
-        let split: Vec<&str> = match (listed, dashed) {
-            (Some(listed), _) => listed.split(',').collect(),
-            (None, Some(dashed)) => dashed.split(" - ").collect(),
-            _ => value.split(',').collect(),
+        let split: Vec<String> = match (listed, dashed) {
+            (Some(listed), _) => split_list(listed, ","),
+            (None, Some(dashed)) => split_list(dashed, " - "),
+            _ => value.split(',').map(unquoted).collect(),
         };
         split
             .into_iter()
-            .map(|tag| {
-                tag.trim()
-                    .trim_matches(['"', '\''])
-                    .trim_start_matches('#')
-                    .trim()
-                    .to_owned()
-            })
+            .map(|tag| tag.trim().trim_start_matches('#').trim().to_owned())
             .filter(|tag| !tag.is_empty())
             .collect()
     }
@@ -73,6 +67,51 @@ impl Metadata {
             self.entries.push((key, value));
         }
     }
+}
+
+fn unquoted(text: &str) -> String {
+    text.trim().trim_matches(['"', '\'']).to_owned()
+}
+
+/// The values of a YAML list. A quoted one may hold the separator.
+fn split_list(mut rest: &str, separator: &str) -> Vec<String> {
+    let mut values = Vec::new();
+    loop {
+        let quoted = quoted_value(rest.trim_start()).filter(|(_, after)| {
+            after.trim().is_empty() || after.trim_start().starts_with(separator.trim_start())
+        });
+        let (value, after) = match quoted {
+            Some((value, after)) => (value, after),
+            None => {
+                let end = rest.find(separator).unwrap_or(rest.len());
+                (unquoted(&rest[..end]), &rest[end..])
+            }
+        };
+        values.push(value);
+        match after.find(separator) {
+            Some(at) => rest = &after[at + separator.len()..],
+            None => return values,
+        }
+    }
+}
+
+/// A quoted value at the start of `text`, and what follows it.
+fn quoted_value(text: &str) -> Option<(String, &str)> {
+    let quote = text.chars().next().filter(|ch| matches!(ch, '"' | '\''))?;
+    let mut value = String::new();
+    let mut chars = text.char_indices().skip(1).peekable();
+    while let Some((at, ch)) = chars.next() {
+        match ch {
+            '\\' if quote == '"' => value.push(chars.next()?.1),
+            '\'' if quote == ch && chars.peek().is_some_and(|(_, next)| *next == ch) => {
+                chars.next();
+                value.push(ch);
+            }
+            _ if ch == quote => return Some((value, &text[at + 1..])),
+            _ => value.push(ch),
+        }
+    }
+    None
 }
 
 pub(crate) fn normalize_key(key: &str) -> String {

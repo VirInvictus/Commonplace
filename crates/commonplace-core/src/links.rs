@@ -113,25 +113,35 @@ pub fn wiki_links(body: &str) -> Vec<WikiLink> {
 /// braces and no newline.
 pub fn transclusions(body: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let mut scan = 0usize;
-    while let Some(open_rel) = body[scan..].find("{{") {
-        let open = scan + open_rel;
-        let interior_start = open + 2;
-        let Some(end_rel) = body[interior_start..].find("}}") else {
-            break;
-        };
-        let interior = &body[interior_start..interior_start + end_rel];
-        let trimmed = interior.trim();
-        if !trimmed.is_empty()
-            && !trimmed.contains('{')
-            && !trimmed.contains('}')
-            && !trimmed.contains('\n')
-        {
-            out.push(trimmed.to_owned());
-        }
-        scan = interior_start + end_rel + 2;
+    let mut scan = 0;
+    while let Some((span, name)) = next_transclusion(body, scan) {
+        out.push(name.to_owned());
+        scan = span.end;
     }
     out
+}
+
+/// The first well-formed `{{name}}` at or after `scan`. Braces left
+/// open at the end of a line are text, like the line itself.
+pub(crate) fn next_transclusion(
+    body: &str,
+    mut scan: usize,
+) -> Option<(std::ops::Range<usize>, &str)> {
+    loop {
+        let open = scan + body[scan..].find("{{")?;
+        let start = open + 2;
+        let line_end = body[start..].find('\n').map_or(body.len(), |at| start + at);
+        let Some(length) = body[start..line_end].find("}}") else {
+            scan = line_end;
+            continue;
+        };
+        let end = start + length + 2;
+        let name = body[start..start + length].trim();
+        if !name.is_empty() && !name.contains(['{', '}']) {
+            return Some((open..end, name));
+        }
+        scan = end;
+    }
 }
 
 /// Replace an already selected folded label within a body. This
@@ -484,5 +494,22 @@ mod tests {
         let body = "link [[Café Notes]] here";
         let rewritten = rewrite_links_for_rename(body, &fold("Cafe Notes"), "New Name").unwrap();
         assert_eq!(rewritten, "link [[New Name]] here");
+    }
+
+    /// A line break anywhere in the braces keeps them literal, and one
+    /// left open does not swallow the next line's (#23).
+    #[test]
+    fn transclusions_stay_on_one_line() {
+        for body in ["{{\nA}}", "{{A\n}}", "{{A\nB}}", "{{\r\nA}}", "{{A"] {
+            assert!(transclusions(body).is_empty(), "{body:?}");
+            let same = crate::render::expand_transclusions(body, &|_| Some("no".into()));
+            assert_eq!(same, body);
+        }
+        let body = "{{\nopen {{ A }} and {{x{y}} {{B}}";
+        assert_eq!(transclusions(body), ["A", "B"]);
+        assert_eq!(
+            crate::render::expand_transclusions(body, &|name| Some(format!("<{name}>"))),
+            "{{\nopen <A> and {{x{y}} <B>"
+        );
     }
 }

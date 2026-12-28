@@ -264,6 +264,74 @@ pub fn creation(raw: &str) -> (String, Vec<String>) {
     (title.trim().to_owned(), tags)
 }
 
+/// Put a tag in front of a search as a filter, or take it away again.
+/// A search with operators goes in parentheses, so the filter covers
+/// all of it.
+pub fn toggle_tag(query: &str, tag: &str) -> String {
+    let query = query.trim();
+    let toggled = |mut tags: Vec<String>| {
+        let count = tags.len();
+        tags.retain(|name| fold(name) != fold(tag));
+        if tags.len() == count {
+            tags.push(tag.to_owned());
+        }
+        tags
+    };
+    let joined = |tags: &[String], rest: &str| -> String {
+        let tags = tags.iter().map(|tag| tag_query(tag) + " ");
+        tags.chain([rest.to_owned()]).collect()
+    };
+    let operators = [Tok::And, Tok::Or, Tok::Not, Tok::LParen, Tok::RParen];
+    if !lex(query).iter().any(|tok| operators.contains(tok)) {
+        let (text, tags) = creation(query);
+        return joined(&toggled(tags), &text);
+    }
+
+    let chars: Vec<char> = query.chars().collect();
+    let mut tags = Vec::new();
+    let mut at = 0;
+    while let Some((name, length)) = tag_operator(&chars[at..]).filter(|(name, _)| !name.is_empty())
+    {
+        tags.push(name);
+        at += length;
+        while chars.get(at).is_some_and(|ch| ch.is_whitespace()) {
+            at += 1;
+        }
+    }
+    let rest: String = chars[at..].iter().collect();
+    let Some(inside) = sole_group(&rest) else {
+        return joined(&[tag.to_owned()], &format!("({query})"));
+    };
+    let tags = toggled(tags);
+    if tags.is_empty() {
+        inside
+    } else {
+        joined(&tags, &rest)
+    }
+}
+
+/// What is inside a search that is one pair of parentheses.
+fn sole_group(raw: &str) -> Option<String> {
+    let toks = lex_with_offsets(raw);
+    if toks.first()?.1 != Tok::LParen {
+        return None;
+    }
+    let mut depth = 0;
+    let close = toks.iter().position(|(_, tok)| {
+        match tok {
+            Tok::LParen => depth += 1,
+            Tok::RParen => depth -= 1,
+            _ => {}
+        }
+        depth == 0
+    })?;
+    if close + 1 != toks.len() {
+        return None;
+    }
+    let (open, close) = (toks[0].0, toks[close].0);
+    Some(raw.chars().skip(open + 1).take(close - open - 1).collect())
+}
+
 fn lex(raw: &str) -> Vec<Tok> {
     lex_with_offsets(raw)
         .into_iter()
@@ -1061,5 +1129,29 @@ mod tests {
         ] {
             assert_eq!(made(raw), wanted, "{raw:?}");
         }
+    }
+
+    /// A tag from the shelf narrows the whole search, and a second
+    /// click gives the search back (#21).
+    #[test]
+    fn a_tag_filter_covers_the_whole_search() {
+        for (query, tag, with) in [
+            ("moon", "sky", "tag:sky moon"),
+            ("tag:art moon", "sky", "tag:art tag:sky moon"),
+            ("alpha OR beta", "sky", "tag:sky (alpha OR beta)"),
+            ("a | b", "two words", "tag:\"two words\" (a | b)"),
+            ("NOT alpha", "sky", "tag:sky (NOT alpha)"),
+            ("(a OR b) c", "sky", "tag:sky ((a OR b) c)"),
+            ("tag:sky OR moon", "sky", "tag:sky (tag:sky OR moon)"),
+            ("a OR \"x ) y\"", "sky", "tag:sky (a OR \"x ) y\")"),
+        ] {
+            assert_eq!(toggle_tag(query, tag), with);
+            assert_eq!(toggle_tag(with, tag).trim(), query);
+        }
+        // A second filter joins the first in front of the group.
+        let two = toggle_tag("tag:sky (a OR b)", "sea");
+        assert_eq!(two, "tag:sky tag:sea (a OR b)");
+        assert_eq!(toggle_tag(&two, "sky"), "tag:sea (a OR b)");
+        assert_eq!(toggle_tag("tag:sky ", "Sky"), "");
     }
 }

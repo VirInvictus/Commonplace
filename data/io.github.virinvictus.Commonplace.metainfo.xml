@@ -68,6 +68,13 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.13.1" date="2026-12-28">
+      <description>
+        <p>Overlapping exports, shared settings, and quoted tags stay
+        intact, Undo works after a partial move to the Trash, and a tag
+        filter covers a whole OR search.</p>
+      </description>
+    </release>
     <release version="0.13.0" date="2026-12-28">
       <description>
         <p>Install from Flatpak or a package tree, with an icon, an

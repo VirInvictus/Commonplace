@@ -86,7 +86,11 @@ impl Discarded {
                 .trash(gio::Cancellable::NONE)
                 .map_err(io::Error::other)?;
         } else {
-            trash::delete(path).map_err(io::Error::other)?;
+            // The crate's own message is its debug form.
+            trash::delete(path).map_err(|error| match error {
+                trash::Error::FileSystem { source, .. } => source,
+                other => io::Error::other(other),
+            })?;
         }
         self.paths.push(path.to_owned());
         // Another program may trash something at the same moment.
