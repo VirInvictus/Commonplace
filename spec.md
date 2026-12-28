@@ -72,7 +72,9 @@ ode to the bloggers and their commonplace books.
 - Library encryption, at 1.0. NV shipped transparent library
   encryption, but invariant 1 (notes are plain files) rules out an
   encrypted container as the default; any encryption design is a
-  gated post-1.0 decision (roadmap Phase 22).
+  post-1.0 decision. The gate was answered on 2026-12-27: deferred, and
+  if it reopens the candidate is one age-encrypted file per note with
+  its key in the desktop keyring (roadmap Phase 22).
 - Export formats beyond HTML and plain text (Phase 7 cut list, map §1.5
   `exportNoteAsFormat:` and map §7 note 2): RTF, DOC, and WordML
   export (Cocoa attributed-string machinery with no Linux analog),
@@ -272,6 +274,12 @@ The app runs once per session. A second launch presents the open
 window and hands over its links and files. A file opens when it is a
 note in the current folder.
 
+### Without a folder
+
+A first run offers to make the default folder or to choose one, and
+creates nothing before that. A folder that was chosen and has gone is
+never made again, since it may be on a drive that is not connected.
+
 ### App collections
 
 The app scans the active folder and its visible subfolders using
@@ -354,3 +362,17 @@ Single-source `VERSION` at the repo root; the workspace `Cargo.toml`
 mirrors it. Patchnotes entries are `## vX.Y.Z (YYYY-MM-DD): Title`, newest
 first. The flag/verb surface is additive from 1.0 (the bindery-cli
 stability rule).
+
+## 8. Packaging
+
+The app id is `io.github.virinvictus.Commonplace`. One install tree
+(`scripts/install.sh`) serves a source install, the archive on each
+release, and the Flatpak: both programs, the desktop file with the
+`commonplace` and `x-nvultra` link handlers, AppStream metadata, icons,
+licenses, and shell completions. The Flatpak builds without a network
+from a list that a test holds to `Cargo.lock`. Its permissions are the
+display, the home folder, and the network for the two commands that ask
+for an address. Moving a note to the Trash and opening it in another
+program go through the desktop there. `VERSION`, `Cargo.toml`, the
+newest patchnotes entry, the metadata, and the manifest name one
+version.

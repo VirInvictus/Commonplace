@@ -11,14 +11,15 @@ nvUltra successor. One search field drives find-and-create over a folder of
 plain-text notes. Rust, three-crate workspace, GPL-3.0.
 
 Status: the engine, the CLI, and the app shell are complete (roadmap
-Phases 1-21, tested and benchmarked; v0.4.0 shipped the render
+Phases 1-23, tested and benchmarked; v0.4.0 shipped the render
 boundary and export core, v0.5.0 the CLI arc and M1, v0.6.0 the app
 shell and the search-field state machine). v0.7.0 ships the editor
 arc (Phases 12-14), v0.8.0 ships preview and collections
 (Phases 15-16), v0.9.0 the typeset page (Phase 16A), v0.10.0
 tags, bookmarks, and row editing (Phase 17), v0.11.0 links,
 page import, themes, and preferences (Phases 18-19), and v0.12.0
-importers and the sync-safety proof (Phases 20-21). The contract lives in `spec.md`; the phase plan in `roadmap.md`. Read
+importers and the sync-safety proof (Phases 20-21), and v0.13.0
+packaging (Phases 22-23). Phase 24, the 1.0 audit, is what is left. The contract lives in `spec.md`; the phase plan in `roadmap.md`. Read
 both before any code change.
 
 ## Layout
@@ -37,6 +38,7 @@ both before any code change.
   that act on notes, `window/routes.rs` what arrives from outside,
   `window/settings.rs` the Preferences window over `prefs.rs`,
   `window/bring.rs` imports, drops, and paste,
+  `window/welcome.rs` the window without a folder,
   `route.rs` the link grammar, `import.rs` web pages, `archive.rs`
   Simplenote exports, `pictures.rs` local images, `shelf.rs` and `tagline.rs` the widgets that ask
   for them, `discard.rs` the Trash. The
@@ -100,8 +102,20 @@ Every roadmap phase runs the same loop, in this order:
 - Format: `cargo fmt --all`
 - CI: `.github/workflows/ci.yml`, shape from Docket's hardened
   workflow with action pins copied byte-for-byte from Quire's `ci.yml`
-  (the same Rust + GTK4 stack; dependabot maintains them fleet-wide). The release workflow joins at
-  the packaging phase, shaped like Docket's `release.yml`.
+  (the same Rust + GTK4 stack; dependabot maintains them fleet-wide).
+- Install tree: `scripts/install.sh PREFIX` after a release build. The
+  README, `release.yml`, and the Flatpak manifest all call it, so a new
+  installed file is added there and nowhere else.
+- Crate list for the Flatpak: after any `Cargo.lock` change, run
+  `uv run scripts/flatpak-cargo-generator.py Cargo.lock -o data/cargo-sources.json`
+  (vendored from flatpak-builder-tools, MIT). `tests/packaging.rs`
+  fails until the two agree.
+- The Flatpak has no host commands and its own data folder, so the
+  Trash and other editors go through portals (`sandboxed()` in
+  `lib.rs`).
+- `logo.svg` is the master icon: a pilcrow whose second stroke is the
+  text cursor. The scalable icon is a copy and the PNGs are rendered
+  from it with `rsvg-convert`.
 
 ## Settings
 
@@ -173,13 +187,19 @@ the roadmap's documentation catch-up milestones (M1, M2, and Phase
 ## Release flow
 
 Standard fleet flow: bump `VERSION` + workspace `Cargo.toml` together,
+add the release to `data/*.metainfo.xml`, set the tag in the Flatpak
+manifest, regenerate the crate list,
 prepend the `patchnotes.md` entry (newest first, `## vX.Y.Z (YYYY-MM-DD): Title`
 headings), tick the shipped `roadmap.md` boxes, then commit + push and
 wait for green CI before cutting the annotated `v*` tag (tag message =
 the full patchnotes entry, extracted verbatim, `--cleanup=verbatim`).
-**Every tag is followed, in the same session, by a GitHub Release**
-(`gh release create vX.Y.Z --title <the entry's heading line>
---notes-file <the same scratch file>`): a tag without its Release is
-a defect, not a done item; the 2026-11-11 fleet backfill exists
+**Every tag is followed, in the same session, by a GitHub Release.**
+Since v0.13.0 the tag starts `release.yml`, which checks everything
+again and publishes the Release with the entry's heading as its title
+and the install tree attached. Before tagging, run it from main as a
+rehearsal (`gh workflow run release.yml --ref main`): it does all but
+publish. Watch it to the end, and create the
+Release by hand only if the workflow cannot: a tag without its Release
+is a defect, not a done item; the 2026-11-11 fleet backfill exists
 because 184 tags had no releases. Cutting the tag itself stays
 approval-gated with Brandon.

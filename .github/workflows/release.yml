@@ -1,0 +1,135 @@
+name: Release
+
+# Shape and pins from Docket's release.yml. A v* tag is always cut by
+# hand with the patchnotes entry as its message. This runs the checks
+# again, then publishes the Release from that message with the install
+# tree attached.
+
+on:
+  push:
+    tags: ['v*']
+  # From main, a rehearsal: everything but the publishing.
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check-and-release:
+    name: checks, then Release from tag with the built artifact
+    runs-on: ubuntu-latest
+    # Pinned (not fedora:latest): a release build must be reproducible
+    # against the toolchain it shipped with, and 44 is the committer's
+    # own Fedora.
+    container: fedora:44
+    # The rolling 44 image's rustup refuses to run when $HOME differs from
+    # the euid-obtained home; Actions sets HOME=/github/home in containers
+    # while the container user is root. Pin HOME=/root to satisfy the guard
+    # without weakening the image pin. (2026-11-13: the drift killed
+    # Docket's v1.1.0 release build.)
+    env:
+      HOME: /root
+    # Cold first run: no cache on a fresh tag, dnf + clippy + test
+    # + a from-scratch release build.
+    timeout-minutes: 45
+    steps:
+      - name: Install system dependencies
+        run: |
+          dnf install -y \
+            gcc \
+            git \
+            gh \
+            pkgconf-pkg-config \
+            glib2-devel \
+            gtk4-devel \
+            gtksourceview5-devel \
+            webkitgtk6.0-devel \
+            appstream \
+            desktop-file-utils \
+            zstd
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The default shallow checkout carries no tag object, and
+          # `gh release create --notes-from-tag` then silently falls
+          # back to the target commit's message for the release body
+          # (the Quire precedent shipped exactly that and was repaired
+          # by hand). The full clone lets the server-side read below
+          # fetch the annotated tag's verbatim message, which is what
+          # the release body must be.
+          fetch-depth: 0
+
+      - name: VERSION sync guard
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          CARGO_VERSION="$(grep -m1 '^version =' Cargo.toml | sed 's/version *= *"\(.*\)"/\1/')"
+          FILE_VERSION="$(cat VERSION)"
+          if [ -z "$FILE_VERSION" ]; then
+            echo "VERSION is empty; it is the single source of truth and the release tags it" >&2
+            exit 1
+          fi
+          if [ "$FILE_VERSION" != "$CARGO_VERSION" ]; then
+            echo "VERSION ($FILE_VERSION) != workspace Cargo.toml version ($CARGO_VERSION)" >&2
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "v$FILE_VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "tag ($GITHUB_REF_NAME) != VERSION ($FILE_VERSION)" >&2
+            exit 1
+          fi
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: cargo fmt --check
+        run: cargo fmt --all --check
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace
+
+      - name: Validate the desktop file and AppStream metadata
+        run: |
+          desktop-file-validate data/io.github.virinvictus.Commonplace.desktop
+          appstreamcli validate --no-net data/io.github.virinvictus.Commonplace.metainfo.xml
+
+      - name: Build and stage the install tree
+        run: |
+          cargo build --release --workspace
+          scripts/install.sh stage/usr
+
+      - name: Pack the artifact
+        run: |
+          test "$(stage/usr/bin/commonplace --version)" = "commonplace $(cat VERSION)"
+          test "$(stage/usr/bin/commonplace-cli --version)" = "commonplace-cli $(cat VERSION)"
+          tar --zstd -cf "commonplace-v$(cat VERSION)-x86_64.tar.zst" -C stage .
+
+      - name: Create the Release from the tag's verbatim message
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Read from the server: `--notes-from-tag` and a local read of
+        # the tag both gave the commit message inside Actions (Quire
+        # v0.2.0 and v0.3.0).
+        run: |
+          SHA=$(gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/$GITHUB_REF_NAME" --jq '.object.sha')
+          gh api "repos/$GITHUB_REPOSITORY/git/tags/$SHA" --jq '.message' > tag-notes.md
+          wc -c tag-notes.md
+          gh release create "$GITHUB_REF_NAME" \
+            "commonplace-${GITHUB_REF_NAME}-x86_64.tar.zst" \
+            --notes-file tag-notes.md \
+            --verify-tag \
+            --title "$(head -n 1 tag-notes.md)"

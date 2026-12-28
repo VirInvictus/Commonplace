@@ -10,6 +10,7 @@ mod bring;
 mod notes;
 mod routes;
 mod settings;
+mod welcome;
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -26,7 +27,7 @@ use commonplace_core::config::Config;
 use commonplace_core::links::LinkIndex;
 use commonplace_core::query::needles;
 use commonplace_core::search::{FilterState, SortColumn, SortOptions, sort_visible};
-use commonplace_core::store::{CollectionOptions, Store, load_collection};
+use commonplace_core::store::{CollectionOptions, Store, StoreError, load_collection};
 
 use crate::bookmarks::Bookmarks;
 use crate::collections::Collections;
@@ -42,7 +43,7 @@ use crate::preview_model;
 use crate::shelf::{Ask, Shelf};
 use crate::tagline::TagLine;
 use crate::theme::Look;
-use crate::{keys, present};
+use crate::{about, keys, present};
 
 const APP_ID: &str = "io.github.virinvictus.Commonplace";
 
@@ -147,10 +148,14 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
             let current = collections.current();
             match load_collection(&current.folder, current.options.clone()) {
                 Ok(outcome) => outcome.store,
-                Err(error) => return build_empty(app, &folder, &error.to_string()),
+                Err(StoreError::FolderUnreadable { source, .. }) => {
+                    return welcome::show(app, &folder, &reason(&source));
+                }
             }
         }
-        Err(error) => return build_empty(app, &folder, &error.to_string()),
+        Err(StoreError::FolderUnreadable { source, .. }) => {
+            return welcome::show(app, &folder, &reason(&source));
+        }
     };
     let folder = collections.current().folder.clone();
 
@@ -799,73 +804,13 @@ fn scroll_to(list: &ListView, position: Option<usize>) {
     }
 }
 
-/// The degraded window: the folder could not be opened; the empty
-/// state names the path and the reason. No watch (nothing to watch).
-fn build_empty(app: &Application, folder: &Path, reason: &str) -> gtk4::ApplicationWindow {
-    let window = ApplicationWindow::builder()
-        .application(app)
-        .title("Commonplace")
-        .default_width(680)
-        .default_height(320)
-        .build();
-    window.add_css_class("commonplace");
-    let prefs = Prefs::read(&Config::load(&Config::xdg_path()).unwrap_or_default());
-    Look::choose(&prefs).0.install(&prefs);
-    let label = Label::new(Some(&format!(
-        "The notes folder could not be opened.\n\n{}\n\nConfigure it with:\n  commonplace-cli config --set notes_dir {}",
-        reason,
-        folder.display()
-    )));
-    label.set_wrap(true);
-    label.set_valign(Align::Center);
-    label.set_halign(Align::Center);
-    label.add_css_class("cp-blank-text");
-    let pane = Box::new(Orientation::Vertical, 12);
-    pane.set_margin_top(18);
-    pane.set_margin_bottom(18);
-    pane.set_margin_start(18);
-    pane.set_margin_end(18);
-    let configure = Button::with_label("Choose notes folder");
-    configure.set_halign(Align::Center);
-    pane.append(&label);
-    pane.append(&configure);
-    let parent = window.downgrade();
-    let app = app.downgrade();
-    configure.connect_clicked(move |_| {
-        let (Some(parent), Some(app)) = (parent.upgrade(), app.upgrade()) else {
-            return;
-        };
-        let close = parent.downgrade();
-        let label = label.clone();
-        gtk4::FileDialog::builder()
-            .title("Choose a notes folder")
-            .build()
-            .select_folder(Some(&parent), gio::Cancellable::NONE, move |result| {
-                let Ok(folder) = result else {
-                    return;
-                };
-                let Some(path) = folder.path() else {
-                    return;
-                };
-                let config_path = Config::xdg_path();
-                let mut config = Config::load(&config_path).unwrap_or_default();
-                config.notes_dir = Some(path.to_string_lossy().into_owned());
-                let mut collections = Collections::from_config(&config);
-                collections.active = 0;
-                collections.write(&mut config);
-                if let Err(error) = config.save(&config_path) {
-                    label.set_text(&error.to_string());
-                    return;
-                }
-                build(&app, path);
-                if let Some(close) = close.upgrade() {
-                    close.close();
-                }
-            });
-    });
-    window.set_child(Some(&pane));
-    window.present();
-    window
+/// Why a folder did not open, without its name.
+fn reason(error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => "it does not exist".into(),
+        std::io::ErrorKind::PermissionDenied => "reading it is not allowed".into(),
+        _ => error.to_string(),
+    }
 }
 
 /// One reconcile-then-repopulate pass. External events map to this;
@@ -1815,6 +1760,7 @@ fn main_menu() -> gio::Menu {
     app.append(Some("Back"), Some("win.back"));
     app.append(Some("Preferences"), Some("win.preferences"));
     app.append(Some("Keyboard shortcuts"), Some("win.keys"));
+    app.append(Some("About Commonplace"), Some("win.about"));
     app.append(Some("Close"), Some("win.close"));
     menu.append_section(None, &app);
     menu
@@ -1890,6 +1836,7 @@ fn install_actions(
     };
     plain("close", |_, window| window.close());
     plain("keys", |_, window| keys::show(window));
+    plain("about", |_, window| about::show(window));
     plain("folder-settings", show_collection_settings);
     plain("add-folder", add_folder);
     plain("rename", |state, _| notes::edit_row(state));

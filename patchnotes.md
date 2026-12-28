@@ -2,6 +2,23 @@
 
 Newest first.
 
+## v0.13.0 (2026-12-28): Install Commonplace like any other app
+
+- Install everything with one script: both programs, the icon, the
+  desktop file, licenses, and completions for bash, zsh, and fish.
+  Each release now has the same files as an archive.
+- Build a Flatpak from the manifest in `data/`. The build is offline
+  once its sources are fetched. The Trash and other editors go through
+  the desktop there.
+- Greet a first run with an offer to start a folder or choose one. It
+  used to be an error naming a CLI command. A folder that has gone
+  missing gets its own message and a second try, and the window
+  follows the desktop's light or dark.
+- Give the app its icon: a pilcrow whose second stroke is the text
+  cursor.
+- Add **About Commonplace** to the menu, and `commonplace --version`.
+- Leave library encryption out of 1.0. Notes stay plain files.
+
 ## v0.12.0 (2026-12-28): Bring your notes in, and write from several places at once
 
 - Import a Simplenote export with **Import notes** (Ctrl+Shift+I) or by

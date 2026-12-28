@@ -817,6 +817,15 @@ pub fn launch_external(
     path: &Path,
     chosen: &str,
 ) -> Result<(), String> {
+    if crate::sandboxed() {
+        // Commands from the settings are not in here. The desktop asks
+        // which program to use.
+        let launcher = gtk4::FileLauncher::new(Some(&gtk4::gio::File::for_path(path)));
+        launcher.set_always_ask(true);
+        launcher.set_writable(true);
+        launcher.launch(Some(parent), gtk4::gio::Cancellable::NONE, |_| {});
+        return Ok(());
+    }
     let command = Some(OsString::from(chosen))
         .filter(|value| !value.is_empty())
         .or_else(|| std::env::var_os("EDITOR").filter(|value| !value.is_empty()));

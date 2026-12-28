@@ -1,12 +1,13 @@
-<!-- PLACEHOLDER logo: a Kanagawa Dragon palette sketch to be replaced
-     with the real mark before any release. Do not ship as-is. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <rect width="256" height="256" rx="32" fill="#181616"/>
-  <rect x="44" y="64" width="168" height="120" rx="10" fill="#282727" stroke="#625e5a" stroke-width="2"/>
-  <rect x="44" y="64" width="168" height="28" rx="10" fill="#1d1c1c"/>
-  <circle cx="58" cy="78" r="4" fill="#c4746e"/>
-  <circle cx="72" cy="78" r="4" fill="#c4b28a"/>
-  <circle cx="86" cy="78" r="4" fill="#87a987"/>
-  <text x="128" y="148" text-anchor="middle" font-family="sans-serif" font-size="26" fill="#c5c9c5">Commonplace</text>
-  <text x="128" y="172" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#625e5a">search becomes creation</text>
+  <title>Commonplace</title>
+  <!-- A pilcrow whose second stroke is the text cursor. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#282727"/>
+      <stop offset="1" stop-color="#12120f"/>
+    </linearGradient>
+  </defs>
+  <rect x="24" y="24" width="208" height="208" rx="46" fill="url(#tile)" stroke="#393836" stroke-width="2"/>
+  <path fill="#dcd7ba" d="M150 62 H116 C84 62 62 80 62 106 C62 131 82 149 112 150 H130 V182 C130 188 127 190 118 191 V198 H162 V191 C153 190 150 188 150 182 Z"/>
+  <rect x="175" y="54" width="13" height="152" rx="2" fill="#c4746e"/>
 </svg>

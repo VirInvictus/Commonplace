@@ -1,3 +1,5 @@
+<img src="logo.svg" width="96" alt="">
+
 # Commonplace
 
 **Search-becomes-creation notes for Linux.** A Rust port of the
@@ -19,7 +21,8 @@ forward on the Mac. Commonplace carries it to Linux.
 The app and the CLI both run. The app has
 the search field, a typeset editor, live preview, collections, tags,
 bookmarks, links from other programs, importers, themes, and
-preferences. A packaged install is next, and then 1.0. `spec.md` holds the behavior contract and `roadmap.md` the
+preferences. The next release is 1.0, after an audit against the
+upstream apps. `spec.md` holds the behavior contract and `roadmap.md` the
 plan.
 
 ## What it does
@@ -60,19 +63,52 @@ Feature-level parity targets (NV core, nvALT, nvUltra) are pinned in
 Commonplace is not affiliated with or endorsed by any of them. The
 names Notational Velocity, nvALT, and nvUltra belong to their authors.
 
-## Building
+## Installing
+
+**From source.** This needs Rust and the development packages for
+GTK 4, GtkSourceView 5, and WebKitGTK 6.0 (on Fedora `gtk4-devel`,
+`gtksourceview5-devel`, and `webkitgtk6.0-devel`).
 
 ```sh
-cargo build --workspace
-cargo test --workspace
+cargo build --release
+scripts/install.sh ~/.local
+update-desktop-database ~/.local/share/applications
 ```
 
-The engine crate is dependency-free and tests headless; the CLI crate
-carries exactly one dependency (comrak, the Markdown renderer); the
-app crate needs GTK 4, GtkSourceView 5, and WebKitGTK 6.0 development
-libraries. Preview scripts and all page fonts ship with the app.
+That installs the app, `commonplace-cli` with its shell completions,
+the icon, and the desktop file, which also registers the links
+described below. `~/.local/bin` has to be on your `PATH`.
+
+**From a release.** Each [release](https://github.com/VirInvictus/Commonplace/releases)
+since v0.13.0 has the same files as an archive for x86-64, built on
+Fedora 44:
+
+```sh
+sudo tar --zstd -xf commonplace-v*-x86_64.tar.zst -C /
+```
+
+**As a Flatpak.** The manifest builds offline once its sources are
+fetched:
+
+```sh
+flatpak-builder --user --install --force-clean build-dir \
+  data/io.github.virinvictus.Commonplace.yml
+```
+
+The Flatpak can read your home folder, because notes are ordinary
+files wherever you keep them. It keeps its own settings and themes
+under `~/.var/app/io.github.virinvictus.Commonplace`, and the desktop
+asks which program to use when you open a note elsewhere. Its CLI is
+`flatpak run --command=commonplace-cli io.github.virinvictus.Commonplace`.
+
+To work on it, use `cargo build` and `cargo test`. The engine crate
+has no dependencies and tests headless, and the preview scripts and
+page fonts are part of the app.
 
 ## Finding
+
+The first start offers to make `~/Documents/Notes` or to use a folder
+you have.
 
 Type in the field. Matching words are marked in the list and on the
 page, and the excerpt under each title moves to the match. When your
@@ -215,13 +251,8 @@ running.
 page** (Ctrl+Shift+U) asks for an address and starts with the one on
 the clipboard. Commonplace contacts a website only for these commands.
 
-To let the desktop hand links over, install the desktop file from this
-repository after putting `commonplace` on your `PATH`:
-
-```sh
-install -Dm644 data/io.github.virinvictus.Commonplace.desktop -t ~/.local/share/applications
-update-desktop-database ~/.local/share/applications
-```
+The desktop hands these links over once Commonplace is
+[installed](#installing).
 
 There is no global hotkey. Bind a key to `commonplace` in the desktop
 instead: a second launch brings the running window forward.

@@ -4,6 +4,7 @@
 //! `commonplace-core`; this crate owns the whole GTK stack plus the
 //! watching dependencies (spec rows 71-72).
 
+mod about;
 mod archive;
 mod bookmarks;
 mod collections;
@@ -31,3 +32,9 @@ mod tagline;
 mod theme;
 pub mod watch;
 pub mod window;
+
+/// Whether this is the Flatpak, where other programs and the Trash
+/// are reached through the desktop's portals.
+fn sandboxed() -> bool {
+    std::path::Path::new("/.flatpak-info").exists()
+}

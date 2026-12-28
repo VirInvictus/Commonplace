@@ -15,6 +15,13 @@ use commonplace_app::fonts;
 use commonplace_app::window::{self, app_id};
 
 fn main() {
+    if std::env::args()
+        .nth(1)
+        .is_some_and(|arg| arg == "--version" || arg == "-V")
+    {
+        println!("commonplace {}", commonplace_core::VERSION);
+        return;
+    }
     fonts::install();
     // GTK initializes before the styling layer touches settings APIs
     // (Application::run would init it, but only after this point).
@@ -23,6 +30,7 @@ fn main() {
     // with the palette (dragon for dark, lotus for light) on every
     // flip; `true` falls back dark until the portal answers.
     vir_gtk::theme::install_default(true);
+    gtk4::Window::set_default_icon_name(app_id());
 
     let app = Application::builder()
         .application_id(app_id())

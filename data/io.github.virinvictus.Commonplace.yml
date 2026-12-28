@@ -1,0 +1,52 @@
+# Flatpak manifest for Commonplace.
+#
+# Build and install for this user:
+#   flatpak-builder --user --install --force-clean build-dir \
+#     data/io.github.virinvictus.Commonplace.yml
+#
+# Run:
+#   flatpak run io.github.virinvictus.Commonplace
+#   flatpak run --command=commonplace-cli io.github.virinvictus.Commonplace list
+#
+# The build is offline: data/cargo-sources.json lists every crate in
+# Cargo.lock and flatpak-builder fetches them first. Make it again
+# whenever Cargo.lock changes (a test compares the two):
+#   uv run scripts/flatpak-cargo-generator.py Cargo.lock -o data/cargo-sources.json
+---
+app-id: io.github.virinvictus.Commonplace
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: commonplace
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/commonplace/cargo
+    CARGO_NET_OFFLINE: 'true'
+
+# home: the notes are ordinary files wherever you keep them, and
+# replacing one safely needs its real folder, which the document
+# portal does not give.
+# network: only for saving a web page or adding a theme by address.
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --filesystem=home
+
+modules:
+  - name: commonplace
+    buildsystem: simple
+    build-commands:
+      - cargo build --release --offline --locked --workspace
+      - scripts/install.sh ${FLATPAK_DEST}
+    sources:
+      - type: git
+        url: https://github.com/VirInvictus/Commonplace.git
+        tag: v0.13.0
+      - cargo-sources.json

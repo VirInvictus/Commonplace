@@ -777,7 +777,7 @@ md-vs-plaintext marker.
 - [x] Safari-extension cut recorded in spec §4
 - [x] docs carried: spec §4, patchnotes entry, README import section
 
-## Phase 22: Encryption (gated, optional)
+## Phase 22: Encryption (gate answered: deferred)
 
 Upstream context [NV]: transparent library encryption was an NV
 pillar (brief sources: notational.net's "Transparent Database
@@ -792,11 +792,11 @@ with an explicit spec note (recommendation: c for 1.0; revisit
 post-1.0 with real usage). The gate must be answered even if the
 answer is "defer".
 
-- [ ] the gate answered in the ledger (even if the answer is "defer")
-- [ ] if greenlit: implementation + tests
-- [ ] docs carried: spec §4 outcome, patchnotes entry
+- [x] the gate answered in the ledger (deferred past 1.0)
+- [x] if greenlit: implementation + tests (not greenlit)
+- [x] docs carried: spec §4 outcome
 
-## Phase 23: Packaging + release infrastructure
+## Phase 23: Packaging + release infrastructure (done, v0.13.0)
 
 Deliverables: real logo (placeholder dies), desktop file +
 AppStream metainfo + icons (Docket's `data/` shape), the hardened
@@ -807,13 +807,13 @@ already in the right namespace), scheme-handler registration riding
 the desktop file, first real release with the verbatim-tag
 procedure.
 
-- [ ] real logo (placeholder dies)
-- [ ] desktop file + metainfo + icons
-- [ ] hardened `release.yml` (artifact attached to the Release)
-- [ ] Flatpak manifest in the right namespace
-- [ ] first tagged release: verbatim tag message + GitHub Release in
+- [x] real logo (placeholder dies)
+- [x] desktop file + metainfo + icons
+- [x] hardened `release.yml` (artifact attached to the Release)
+- [x] Flatpak manifest in the right namespace
+- [x] first tagged release: verbatim tag message + GitHub Release in
       the same session (AGENTS.md release rule)
-- [ ] docs carried: README install/usage truth, patchnotes entry
+- [x] docs carried: README install/usage truth, patchnotes entry
 
 ## Phase 24: Parity audit + 1.0
 
@@ -830,6 +830,7 @@ Post-1.0 the flag/verb surface is additive (spec §7).
 - [ ] parity table verified row-by-row (claim-verifier dispatch)
 - [ ] doc-drift + release-audit passes green
 - [ ] perf gates re-run on real note collections
+- [ ] a look on a 1.25x or 1.5x screen (from Phase 20)
 - [ ] patchnotes + roadmap reconciliation (M3)
 - [ ] 1.0 tagged + GitHub Release cut
 
@@ -885,7 +886,7 @@ last three batches into five and added the design pass that leads them.
 | v0.10.0 | 17 | tags UI, bookmarks, row editing, backlinks before a rename, the Trash (shipped 2026-12-27) |
 | v0.11.0 | 18-19 | the URL scheme, page import, preferences + theming, "Linked from"; **M2 fires here** (shipped 2026-12-28) |
 | v0.12.0 | 20-21 | hardening (sync-safety, perf gates into CI) + importers (shipped 2026-12-28) |
-| v0.13.0 | 22-23 | the encryption gate answered (defer past 1.0) + packaging (desktop, metainfo, Flatpak, `release.yml`) |
+| v0.13.0 | 22-23 | the encryption gate answered (defer past 1.0) + packaging (desktop, metainfo, Flatpak, `release.yml`) (shipped 2026-12-28) |
 | v1.0.0 | 24 | the parity audit and the contract-is-the-promise release; **M3** |
 
 Two flow facts already settled by the engine arc: tags and GitHub

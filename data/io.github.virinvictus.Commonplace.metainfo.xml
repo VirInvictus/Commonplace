@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.virinvictus.Commonplace</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only AND OFL-1.1 AND MIT AND BSD-3-Clause</project_license>
+  <name>Commonplace</name>
+  <summary>Find or write a note from one search field</summary>
+  <developer id="io.github.virinvictus">
+    <name>Brandon LaRocque</name>
+  </developer>
+  <launchable type="desktop-id">io.github.virinvictus.Commonplace.desktop</launchable>
+  <icon type="stock">io.github.virinvictus.Commonplace</icon>
+  <url type="homepage">https://github.com/VirInvictus/Commonplace</url>
+  <url type="bugtracker">https://github.com/VirInvictus/Commonplace/issues</url>
+  <url type="vcs-browser">https://github.com/VirInvictus/Commonplace</url>
+  <description>
+    <p>
+      Commonplace keeps your notes as plain text files in a folder.
+      One field at the top finds them as you type. When nothing
+      matches, Return turns what you typed into a new note.
+    </p>
+    <p>
+      It carries the Notational Velocity and nvALT line to Linux, and
+      sets every note like a page: a book typeface, a comfortable
+      measure, and Markdown marks that step back while you read.
+    </p>
+    <ul>
+      <li>Links between notes that survive a rename</li>
+      <li>Tags, bookmarks, and saved searches</li>
+      <li>A live preview with math, diagrams, and local pictures</li>
+      <li>Import from Simplenote, web pages, and text files</li>
+      <li>nvALT themes, light and dark</li>
+      <li>Safe beside Syncthing and other editors, with no account</li>
+    </ul>
+    <p>
+      Commonplace is an independent project. It is not affiliated with
+      the authors of Notational Velocity, nvALT, or nvUltra.
+    </p>
+  </description>
+  <branding>
+    <color type="primary" scheme_preference="light">#dcd7ba</color>
+    <color type="primary" scheme_preference="dark">#282727</color>
+  </branding>
+  <categories>
+    <category>Utility</category>
+    <category>TextEditor</category>
+  </categories>
+  <provides>
+    <binary>commonplace</binary>
+    <binary>commonplace-cli</binary>
+  </provides>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/VirInvictus/Commonplace/main/data/screenshots/dark.png</image>
+      <caption>A search with its matches marked in the list and on the page</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/VirInvictus/Commonplace/main/data/screenshots/light.png</image>
+      <caption>The editor and the live preview in the light palette</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/VirInvictus/Commonplace/main/data/screenshots/paper.png</image>
+      <caption>The same window in nvALT's Paper theme</caption>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="0.13.0" date="2026-12-28">
+      <description>
+        <p>Install from Flatpak or a package tree, with an icon, an
+        About window, and command completions. In the sandbox, the
+        Trash and other editors go through the desktop.</p>
+      </description>
+    </release>
+    <release version="0.12.0" date="2026-12-28">
+      <description>
+        <p>Import Simplenote exports and files, paste formatted text as
+        Markdown, and see local pictures in the preview. Programs that
+        save the same note together no longer lose text.</p>
+      </description>
+    </release>
+    <release version="0.11.0" date="2026-12-28">
+      <description>
+        <p>Open notes from links, save web pages as notes, and choose
+        colors and type in Preferences.</p>
+      </description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>
