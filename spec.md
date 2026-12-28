@@ -127,7 +127,7 @@ number from `roadmap.md`.
 | 24 | Inline `#tags` in body count as tags | ALT | 5 | delta §1 |
 | 25 | `[[wiki links]]` + rename rewriting | ALT, ULTRA, CP | 5, 14 | ultra advanced-features; upstream's `updateLinksToNote:` hook is an empty stub (contract §3B: rename never rewrote links in NV or nvALT), so rewriting on rename is Commonplace's improvement [CP, decided]. Since v0.10.0 the app shows the links that follow, the ambiguous ones that stay, and the ones the new title would break, and applies the rename only if they are still the same. Following a link opens the one note it names; a missing or ambiguous name becomes the search, where Return creates |
 | 26 | `{{transclusion}}` | ULTRA | 5, 15 | ultra advanced-features; expanded pre-render [CP] |
-| 27 | Derived backlink index | CP | 5 | brief §2 gap |
+| 27 | Derived backlink index | CP | 5, 19 | brief §2 gap. The app names the linking notes under the page, newest first, three at most and a search for the rest (v0.11.0) |
 | 28 | Markdown editor highlighting with a 300 × 1024 character cap | ALT | 13 | delta §6 (`MarkdownHighlight.h:6`). Commonplace scans the note itself (`styles.rs`) and applies text tags to the changed stretch only; the language engine is off. The result is the typeset page described under "The page" below. |
 | 29 | Task lists (`- [ ]` full behavior set) | ALT | 13 | delta §6 (`TaskList.h`) |
 | 30 | List continuation + 0.05s renumbering + marker cycling | ALT | 14 | delta §6; map §1.4 |
@@ -141,23 +141,23 @@ number from `roadmap.md`.
 | 38 | Live preview, debounce 0.05s/0.6s | ALT | 15 | map §5 (`PreviewSlice.h`) |
 | 39 | Preview slicing above 300 × 1024 characters | ALT | 15 | map §5. Preview renders up to 64 × 1024 characters on either side of the caret plus bounded fence lookback. |
 | 40 | In-place content swap + scroll-to-edit | ALT | 15 | map §5 (m:650-666, `PreviewSync`). Preview restores its source anchor after swapping content, and double-clicking a block reveals its source line. |
-| 41 | Preview themes (CSS), editor themes (`.theme`) | ALT | 15, 19 | map §5 theming; format-compat goal |
+| 41 | Preview themes (CSS), editor themes (`.theme`) | ALT | 15, 19 | map §5 theming. Reads nvALT 3.1.1 theme JSON, with optional `light` and `dark` sections over the shared keys; see "Preferences and themes" below |
 | 42 | Local KaTeX, Mermaid, highlight.js, and preview wiki links | ALT, CP | 15 | map §5 preview-js. WebKit loads only app assets automatically. Raw HTML is scrubbed and ambiguous transclusions list candidate paths. |
 | 43 | Preview templates | ALT | 15 | map §5. A template uses `{%content%}`, `{%title%}`, and optional `{%style%}` slots. |
 | 44 | Export: multi-note, HTML + text (RTF/DOC cut, rationale) | NV, ALT | 7 | map §1.5; spec §4 |
-| 45 | Import: URL + Readability + markdownify | ALT | 21 | delta §1 (3.0.15/16) |
+| 45 | Import: URL + Readability + markdownify | ALT | 18 | delta §1 (3.0.15/16). `dom_smoothie` finds the article and `htmd` writes the Markdown, in the app crate only. Pages over 8 MiB, other schemes, and answers that are not text are refused. The note starts with its title and a `From <address>` line, and a title never makes a folder |
 | 46 | Simplenote: one-way importer only, no sync | CP | 21 | scoping decision 2026-11-17; upstream kept live sync (map §6) |
-| 47 | URL scheme find/make/markdownify/add-theme | ALT | 18 | delta §3 route table; `x-nvultra://find` courtesy shape [CP] |
+| 47 | URL scheme find/make/markdownify/add-theme | ALT | 18 | delta §3 route table; `x-nvultra://find` courtesy shape [CP]. The schemes `commonplace`, `x-nvultra`, `nvalt`, and `nv` parse alike and the first two are registered. `find` opens the one note the words name and searches otherwise, an unknown host is a search, and the NV/SN id parameters are read and ignored. `make` never overwrites. `add-theme` shows the address and waits for a yes, since any page can hold a link |
 | 48 | Saved searches on hotkey slots | ULTRA | 9, 17 | ultra §1; shared CLI/app store [CP]; Ctrl+Shift+0 to 9 in the app, by the digit printed on the key in any layout |
 | 49 | Collections: unlimited folders, subfolders flat, slash titles | ULTRA | 16 | ultra §1 |
-| 50 | Preferences panes parity (General/Notes/Editing/Fonts/Debug) | ALT | 19 | delta §4 inventory |
+| 50 | Preferences panes parity (General/Notes/Editing/Fonts/Debug) | ALT | 19 | delta §4 inventory, as three pages: Page, Notes, Writing. Not carried: the Debug page (messages go to the journal), the list font (rows are set to fit), spell checking (needs a library that is not a dependency), and styled paste, which Phase 21 decides |
 | 51 | Library encryption | NV | 22 | gated; recommendation defer past 1.0 (spec §4) |
 | 52 | Flatpak + desktop + metainfo + scheme handler | CP | 23 | brief §3 baseline; house packaging |
 | 53 | `Title:` metadata overrides the displayed title | CP | 5 | formats §1: nvALT has zero `Title:` awareness, nvUltra undocumented; the override rule is Commonplace's pinned decision |
 | 54 | Encoding read path: UTF-8 always, leading BOM stripped, invalid UTF-8 never lossily replaced | CP | 1 | recorded divergence (roadmap translation layer 4): upstream resolves per-file encodings via the `com.apple.TextEncoding` xattr, BOM, then heuristics, and writes the xattr back (`NoteObject.m:1554,1369-1381`); Linux has no analog, so Commonplace pins UTF-8. The decoder is `NoteBody::from_utf8`; undecodable files surface as per-file warnings at the store level (row 56). Consequence, accepted: a UTF-16 BOM file (which upstream decodes, `NSData_transformations.m:313-321`) loads as an `InvalidUtf8` warning here, never a silent transcode |
 | 55 | Load-time display title derives from the content's first line; the file's own name is only its path. The line is read below any metadata block and without heading marks, so the list, links, search, and exports all use one title | CP | 1 | deliberate divergence from upstream's scan: scanned files load there with title = filename minus extension (`initWithCatalogEntry:`, `NoteObject.m:579-580`; `setFilename:withExternalTrigger:` m:826), and `updateFromData:` (m:1536) never re-derives from content. Commonplace applies the row-3 first-line rule at scan so externally created folders list by their content. An unfenced block counts as metadata here only when it holds a known key (`Title`, `Tags`, `Author`, and the like), so a note called "Book: Dune" keeps its title. A rename rewrites the `Title:` value or the title line, keeps heading marks, and goes above a first line that holds more than the title (v0.9.0) |
 | 56 | Scan warnings are per-file values; the note stays admitted where its metadata was readable | CP | 1 | `LoadWarning::{InvalidUtf8 { path }, ReadFailed { path, reason }}`, returned with the store in path-sorted order. Stat-able but unreadable/undecodable files load with an empty body ("Untitled Note"), the upstream parallel being the blank note `initWithCatalogEntry:` keeps when `updateFromCatalogEntry:` fails (`NoteObject.m:588-595`); entries that cannot even be stat-ed (broken symlinks) are skipped with a warning. Phase 1's view order is path-sorted (deterministic); the column sorts are row 16's Phase 3, where upstream's default (date modified, reverse) lands |
-| 57 | Tag-word matching: nvALT prefix matching by default, full-name strict mode as the flag | NV, ALT, ULTRA | 2 | DECISION (roadmap Phase 2, ledger row): `#xyz` tokens (token length >= 2 after trim, so one char minimum after `#`; `TagSearch.m:27-40`, added 3.0.13/14, delta §1) match any tag title by folded prefix (`NVTagTitlesMatchPrefix`, `TagSearch.m:126-139`) or the literal `#xyz` substring in title/body/labels (the 3.0.19 fix, `TagSearch.m:120-124`), and `#a #b` ANDs. The ULTRA-toggle strict mode requires the complete tag name (ultra search-syntax: "partial tag matches do not work"); `tag:X` (case-insensitive `tag`) is the full-name operator form in both modes. The tag store has landed (Phase 5): `#word` queries prefix-match folded tag titles beside the literal rule, and `tag:` full-names them; names of several words are quoted, `tag:"two words"` (v0.10.0); creating a note from a tag search takes the rest of the text as the title and the tags as its tags; the strict full-name toggle arrives with preferences (Phase 19) |
+| 57 | Tag-word matching: nvALT prefix matching by default, full-name strict mode as the flag | NV, ALT, ULTRA | 2 | DECISION (roadmap Phase 2, ledger row): `#xyz` tokens (token length >= 2 after trim, so one char minimum after `#`; `TagSearch.m:27-40`, added 3.0.13/14, delta §1) match any tag title by folded prefix (`NVTagTitlesMatchPrefix`, `TagSearch.m:126-139`) or the literal `#xyz` substring in title/body/labels (the 3.0.19 fix, `TagSearch.m:120-124`), and `#a #b` ANDs. The ULTRA-toggle strict mode requires the complete tag name (ultra search-syntax: "partial tag matches do not work"); `tag:X` (case-insensitive `tag`) is the full-name operator form in both modes. The tag store has landed (Phase 5): `#word` queries prefix-match folded tag titles beside the literal rule, and `tag:` full-names them; names of several words are quoted, `tag:"two words"` (v0.10.0); creating a note from a tag search takes the rest of the text as the title and the tags as its tags; the strict full-name toggle is `strict_tags` in the preferences and the CLI honors it (v0.11.0); a `tag:X` term no longer matches a longer tag that starts with X |
 | 58 | Diacritic folding: on, case + Latin diacritics, for queries and caches | ULTRA | 2 | DECISION (roadmap Phase 2, ledger row): queries and per-note caches fold case AND strip diacritics before matching (ultra search-syntax: "strips diacritics ... in addition to ignoring case"; "bucher" matches "Bücher"). Recorded divergence from NV, whose match is byte-wise `strstr` over lowercased UTF-8 with diacritics significant (map §2), and from nvALT's own tag-prefix check, which is lowercase-only (`TagSearch.m:9-15`): Commonplace folds there too. Fold scope: Unicode canonical decomposition to one ASCII base letter plus combining marks (Latin-1, Extended-A/B, Extended Additional); letters without decompositions (æ, ø, đ, ł, þ, ß) are base letters, not diacritics, and stay themselves |
 | 59 | Query grammar superset: parens > NOT > AND > OR, implicit AND, uppercase keyword operators, NV separators preserved | NV, ALT, ULTRA | 2 | ULTRA adds booleans with keyword and symbol forms (`AND`, `&&`, `&`; `OR`, `||`, `|`; `NOT`, `!`), parentheses, and quoted exact ordered phrases; without an operator, implicit AND (ultra search-syntax, all examples uppercase). Resolutions Commonplace pins where the grammars overlap: (1) operators are the uppercase keywords and the symbols only, so lowercase `and`/`or`/`not` stay ordinary terms (NV lowercased the whole query before tokenizing, map §2, so NV queries never contained uppercase operators); (2) `:` keeps NV's token-separator role over `space : tab CR LF` (`NotationController.m:1396`) except in the leading `tag:` operator, so `#unix:admin` is `#unix` AND `admin` (the split nvALT's highlighter documents, `TagSearch.m:90-91`); (3) any `"` switches the whole query to phrase mode per NV's re-tokenization (`TagSearch.m:14-19`, `NotationController.m:1396`), where quoted segments are exact ordered needles and an unterminated quote extends to the end, and tokens are trimmed of surrounding whitespace, where upstream's filter path kept raw strsep tokens including stray spaces (the trim matches the parse side so one needle set governs both); (4) the empty query filters nothing (invariant 2); (5) grammar failures (unclosed paren, unbalanced close, operator missing an operand) are error values, never app errors |
 | 60 | dateCreated from the file's birth time where the filesystem provides it, else the modified time; sort keys and tiebreaks | CP | 3 | upstream reads the HFS createDate at load (`NoteObject.m:1517-1525`); Linux exposes statx btime through `Metadata::created()`, which some filesystems do not provide, so Commonplace falls back to the mtime rather than failing the load. Recorded here with the sort machinery: the title comparator works on the folded key (byte order, locale-free, consistent with row 58) where upstream used case-insensitive `CFStringCompare`, and its UUID-bytes final tiebreak (`NoteObject.m:208-210`) becomes a path tiebreak, since a files-first engine has no per-note UUIDs. The labels column joins at Phase 5; the incremental filter's prefix-resume path applies to plain AND-chains (the NV grammar upstream's resume was built for), while operator and group queries re-filter naively from all notes, where upstream has no resume semantics to preserve |
@@ -190,10 +190,12 @@ file directly, and the normal watcher reads its changes.
 A note is set, not just shown. The rules are the same for the editor
 and the preview.
 
-- The text column is at most 620 px wide and centered in its pane,
-  about 66 characters of the page face at 18 px.
+- The text column is centered in its pane and holds about 66
+  characters: 620 px at 18 px. The count is a setting and the width
+  grows with the type.
 - The page face is Source Serif 4, bundled and registered for the
-  process only. Nothing is installed and no font is assumed. Code,
+  process only. Nothing is installed and no font is assumed. Another
+  face can be chosen. Code,
   tables, and metadata use the system monospace and sans faces.
 - The first line of a note is its title and is set as one. A
   metadata block steps back in small type, and its `Title:` names the
@@ -204,7 +206,8 @@ and the preview.
   checkboxes, tags, the caret, and the selected row. Other syntax is
   dimmed. Nothing is hidden and the file is never changed by display.
 - Text, headings, links, and dimmed text keep a contrast of at least
-  4.5:1 with the paper in both Kanagawa schemes, and the page follows
+  4.5:1 with the paper in both Kanagawa schemes and in any imported
+  theme, and the page follows
   the desktop's scheme while it runs.
 - A search marks its words in the excerpts and on the page. The page
   marks clear when the page takes focus. Tag words, excluded words,
@@ -224,6 +227,33 @@ and the preview.
   top-level keys `bookmark-N-note` and `bookmark-N-search`, follow a
   rename, and are hidden while their note is missing. `shelf` keeps the
   shelf open.
+
+### Preferences and themes
+
+- Settings are top-level string keys in the shared config file:
+  `appearance`, `theme_light`, `theme_dark`, `page_font`, `page_size`,
+  `page_leading`, `page_width`, `mark_found`, `editor`,
+  `return_renames`, `complete_titles`, `strict_tags`, `import_reader`,
+  `auto_pair`, `continue_lists`, `tab_indents`, `indent`, `bold`,
+  `italic`, and `bullet`. The window also keeps `shelf`, `sort`,
+  `descending`, and `word_count`. A default is not written, and a value
+  that makes no sense reads as the default.
+- The app saves only the keys it changed since it last read the file,
+  over whatever the file holds then. A file that cannot be parsed is
+  left alone.
+- A change shows at once and is written after a short pause.
+- Themes live in `$XDG_DATA_HOME/commonplace/themes`. A theme with
+  `light` or `dark` sections fits both appearances, and any other fits
+  the one its paper belongs to. The shell's tones are mixed from the
+  theme's paper and text. Font and line-height keys in a theme are
+  ignored. Saving a theme file recolors the open window.
+- An imported stylesheet goes over the theme in the preview.
+
+### One window
+
+The app runs once per session. A second launch presents the open
+window and hands over its links and files. A file opens when it is a
+note in the current folder.
 
 ### App collections
 

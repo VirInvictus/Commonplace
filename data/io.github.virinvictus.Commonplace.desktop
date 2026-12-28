@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Commonplace
+GenericName=Notes
+Comment=Find or write a note from one search field
+Exec=commonplace %U
+Icon=io.github.virinvictus.Commonplace
+Terminal=false
+Categories=GTK;Utility;TextEditor;
+Keywords=notes;markdown;search;writing;zettelkasten;
+MimeType=x-scheme-handler/commonplace;x-scheme-handler/x-nvultra;
+StartupNotify=true
+StartupWMClass=io.github.virinvictus.Commonplace

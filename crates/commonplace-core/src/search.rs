@@ -172,6 +172,8 @@ pub struct FilterState {
     /// clears it when a note changes on disk.
     body_folds: std::collections::HashMap<usize, Box<str>>,
     sort: SortOptions,
+    /// `#word` names a whole tag instead of beginning one.
+    strict_tags: bool,
 }
 
 impl FilterState {
@@ -184,7 +186,14 @@ impl FilterState {
             tag_words: 0,
             body_folds: std::collections::HashMap::new(),
             sort,
+            strict_tags: false,
         }
+    }
+
+    /// Match whole tag names only (row 57's strict mode).
+    pub fn with_strict_tags(mut self, strict: bool) -> Self {
+        self.strict_tags = strict;
+        self
     }
 
     /// The visible candidate set as arena indexes, in sorted order.
@@ -196,14 +205,20 @@ impl FilterState {
     /// untouched and return the error value; the caller (the field,
     /// Phase 11) decides to keep showing the previous results.
     pub fn update(&mut self, raw_query: &str, notes: &[Note]) -> Result<Vec<usize>, QueryError> {
-        let expr = query::parse(raw_query)?;
+        let mut expr = query::parse(raw_query)?;
+        if self.strict_tags {
+            expr = expr.map(query::strict_tags);
+        }
         let new_query = fold(raw_query);
         // Resume eligibility is a property of the token stream, not
         // just the AST: an operator hidden in the raw query (the `&`
         // in "O& ut") parses to a plain chain but must not take the
         // token-resume path.
-        let new_plain = query::resume_eligible(raw_query);
         let new_tag_words = query::tag_word_count(raw_query);
+        // A whole name matches nothing while it is half typed, so a
+        // strict tag search starts over at each keystroke.
+        let new_plain =
+            query::resume_eligible(raw_query) && !(self.strict_tags && new_tag_words > 0);
 
         // PHASE 1: resume or restart (m:1374-1388).
         let resume_ok = self.plain
@@ -912,5 +927,28 @@ mod tests {
         let opts = SortOptions::default();
         assert_eq!(opts.column, SortColumn::DateModified);
         assert!(opts.reverse);
+    }
+
+    #[test]
+    fn whole_tag_names_do_not_match_longer_ones() {
+        let notes = [
+            filter_note("a.md", "A", "A\n\n#art", 2),
+            filter_note("b.md", "B", "B\n\n#artful", 1),
+        ];
+        let find = |query: &str, strict: bool| {
+            let sort = SortOptions::default();
+            let mut state = FilterState::new(sort).with_strict_tags(strict);
+            let mut last = Vec::new();
+            for end in 1..=query.len() {
+                last = state.update(&query[..end], &notes).unwrap_or_default();
+            }
+            last.sort_unstable();
+            last
+        };
+        assert_eq!(find("tag:art", false), [0]);
+        assert_eq!(find("#art", false), [0, 1]);
+        assert_eq!(find("#art", true), [0]);
+        assert!(find("#ar", true).is_empty());
+        assert_eq!(find("NOT #art", true), [1]);
     }
 }

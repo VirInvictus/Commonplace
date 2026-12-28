@@ -253,6 +253,42 @@ impl Config {
         fs::write(path, write_config(self)).map_err(ConfigError::Io)
     }
 
+    /// Save what changed since `base`, the config as it was last read
+    /// or written, over whatever the file holds now. The CLI and the
+    /// app share the file, and neither may undo the other's settings.
+    /// Returns what the file holds after. A file that no longer parses
+    /// is left alone.
+    pub fn save_changes(&self, base: &Config, path: &Path) -> Result<Config, ConfigError> {
+        let mut now = Config::load(path)?;
+        let pick = |ours: &Option<String>, base: &Option<String>, now: &mut Option<String>| {
+            if ours != base {
+                now.clone_from(ours);
+            }
+        };
+        pick(&self.notes_dir, &base.notes_dir, &mut now.notes_dir);
+        pick(&self.last_query, &base.last_query, &mut now.last_query);
+        pick(&self.last_note, &base.last_note, &mut now.last_note);
+        merge_pairs(&self.extra_keys, &base.extra_keys, &mut now.extra_keys);
+        merge_pairs(
+            &self.saved_searches,
+            &base.saved_searches,
+            &mut now.saved_searches,
+        );
+        now.save(path)?;
+        Ok(now)
+    }
+
+    /// A key only the app reads.
+    pub fn extra(&self, key: &str) -> Option<&str> {
+        let pair = self.extra_keys.iter().find(|(name, _)| name == key);
+        pair.map(|(_, value)| value.as_str())
+    }
+
+    /// Set a key only the app reads, or drop it.
+    pub fn set_extra(&mut self, key: &str, value: Option<String>) {
+        put(&mut self.extra_keys, key, value);
+    }
+
     /// The effective notes folder: the configured value or the
     /// default, with a leading `~` expanded against `$HOME` (an unset
     /// `$HOME` leaves the literal path, documented in spec §6).
@@ -266,6 +302,33 @@ impl Config {
             .iter()
             .find(|(k, _)| k == slot)
             .map(|(_, v)| v.as_str())
+    }
+}
+
+type Pairs = Vec<(String, String)>;
+
+fn put(pairs: &mut Pairs, key: &str, value: Option<String>) {
+    let at = pairs.iter().position(|(name, _)| name == key);
+    match (at, value) {
+        (Some(at), Some(value)) => pairs[at].1 = value,
+        (Some(at), None) => drop(pairs.remove(at)),
+        (None, Some(value)) => pairs.push((key.to_owned(), value)),
+        (None, None) => {}
+    }
+}
+
+fn merge_pairs(ours: &Pairs, base: &Pairs, now: &mut Pairs) {
+    let get = |pairs: &Pairs, key: &str| {
+        let pair = pairs.iter().find(|(name, _)| name == key);
+        pair.map(|(_, value)| value.clone())
+    };
+    for (key, _) in base.iter().filter(|(key, _)| get(ours, key).is_none()) {
+        put(now, key, None);
+    }
+    for (key, value) in ours {
+        if get(base, key).as_ref() != Some(value) {
+            put(now, key, Some(value.clone()));
+        }
     }
 }
 
@@ -306,6 +369,38 @@ mod tests {
                 ("0".to_owned(), "#tagged".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn saving_changes_keeps_what_another_program_set() {
+        let path = std::env::temp_dir().join(format!("cp-merge-{}.toml", std::process::id()));
+        let parse = |text: &str| parse_config(text).unwrap();
+        let base = parse(
+            "notes_dir = \"/a\"\nshelf = \"true\"\nold = \"x\"\n\n[saved_searches]\n1 = \"one\"\n",
+        );
+        // The CLI moves the folder and saves a search meanwhile.
+        fs::write(
+            &path,
+            "notes_dir = \"/b\"\nshelf = \"true\"\nold = \"x\"\n\n[saved_searches]\n1 = \"one\"\n2 = \"two\"\n",
+        )
+        .unwrap();
+        let mut ours = base.clone();
+        ours.last_query = Some("moon".into());
+        ours.set_extra("old", None);
+        ours.set_extra("new", Some("y".into()));
+        ours.saved_searches.clear();
+        let now = ours.save_changes(&base, &path).unwrap();
+        assert_eq!(now, Config::load(&path).unwrap());
+        assert_eq!(now.notes_dir.as_deref(), Some("/b"));
+        assert_eq!(now.last_query.as_deref(), Some("moon"));
+        assert_eq!((now.extra("old"), now.extra("new")), (None, Some("y")));
+        assert_eq!(now.extra("shelf"), Some("true"));
+        assert_eq!(now.saved_searches, [("2".to_owned(), "two".to_owned())]);
+
+        fs::write(&path, "broken").unwrap();
+        assert!(ours.save_changes(&base, &path).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "broken");
+        fs::remove_file(&path).unwrap();
     }
 
     #[test]

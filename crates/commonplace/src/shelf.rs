@@ -2,6 +2,7 @@
 //! shows what the window hands it and reports what was asked.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gtk4::prelude::*;
@@ -19,6 +20,8 @@ pub enum Ask {
     ShowTag(String, bool),
     AddTags(Vec<String>),
     RemoveTag(String),
+    OpenNote(PathBuf),
+    Search(String),
     /// Put the keyboard back on the page or the list.
     Leave,
 }

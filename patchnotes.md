@@ -2,6 +2,34 @@
 
 Newest first.
 
+## v0.11.0 (2026-12-28): Open notes from links and settle your preferences
+
+- Open, search, and create notes from `commonplace://` links.
+  `x-nvultra://` links work too, and so do nvALT's when passed on the
+  command line. **Copy link** makes one for a note. Install the desktop
+  file in `data/` to register them.
+- Save a web page as a Markdown note with Ctrl+Shift+U or a link. Only
+  the article is kept unless you ask for the whole page.
+- Add a Preferences window (Ctrl+comma) for colors, the page face,
+  size, line height, line length, tags, list and indent habits, and the
+  other editor's command. Changes show as you make them.
+- Read nvALT `.theme` files for the whole window and the preview, with
+  one for light and one for dark. Unreadable colors are corrected, and
+  editing a theme file recolors the open window. A theme offered by a
+  link is added only after you agree.
+- Name the notes that link to the open one under the page.
+- Match whole tag names only, as an option the CLI follows too.
+- Keep one window. Starting Commonplace again used to open a second
+  one, and now it brings the first forward.
+- Stop the app and the CLI from undoing each other's settings. The app
+  used to write back the whole file it read at launch.
+- Keep `tag:art` from also finding `#artful`.
+- Remember the sort order and the word count between runs.
+- Drop loose `==` and `**` marks from excerpts that start inside marked
+  text, and give code blocks room above their first line.
+- Move **Preview theme** from the menu into Preferences. **From the
+  web** there takes a theme or a CSS address.
+
 ## v0.10.0 (2026-12-27): Tag, bookmark, rename, and trace notes
 
 - Add a shelf at the left with bookmarks, saved searches, and every

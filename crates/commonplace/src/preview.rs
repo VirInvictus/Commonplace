@@ -70,6 +70,8 @@ const LIVE_SHELL: &str = r#"<!doctype html>
 
 #[derive(Default)]
 struct Theme {
+    /// The app's colors and type, where they differ from the sheet.
+    look: String,
     css: String,
     template: String,
 }
@@ -200,7 +202,7 @@ impl Preview {
         values.insert("markup", markup.as_str());
         values.insert("mapping", lines.as_str());
         values.insert("identity", page.identity.as_str());
-        values.insert("css", theme.css.as_str());
+        values.insert("css", format!("{}{}", theme.look, theme.css).as_str());
         self.web.call_async_javascript_function(
             "await window.cpUpdate(markup, mapping, identity, css);",
             Some(&values.end()),
@@ -251,109 +253,47 @@ impl Preview {
             });
     }
 
-    /// Theme choices beside the page they change.
-    pub fn show_theme(self: &Rc<Self>, parent: &gtk4::ApplicationWindow) {
-        let window = gtk4::Window::builder()
-            .transient_for(parent)
-            .title("Preview theme")
-            .default_width(380)
-            .build();
-        vir_gtk::widgets::close_on_escape(&window);
-        let items = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
-        items.set_margin_top(14);
-        items.set_margin_bottom(14);
-        items.set_margin_start(14);
-        items.set_margin_end(14);
-        let file = gtk4::Button::with_label("Import CSS file");
-        let template = gtk4::Button::with_label("Import HTML template");
-        let url = gtk4::Entry::builder()
-            .placeholder_text("https://…/theme.css")
-            .build();
-        let import = gtk4::Button::with_label("Import CSS from URL");
-        let reset = gtk4::Button::with_label("Use default theme");
-        items.append(&file);
-        items.append(&template);
-        items.append(&url);
-        items.append(&import);
-        items.append(&reset);
-        window.set_child(Some(&items));
-        window.present();
-
-        for (button, asset) in [(file, "active.css"), (template, "active.html")] {
-            let weak = Rc::downgrade(self);
-            button.connect_clicked(move |button| {
-                let Some(parent) = button.root().and_downcast::<gtk4::Window>() else {
-                    return;
-                };
-                let weak = weak.clone();
-                gtk4::FileDialog::builder()
-                    .title("Choose a preview theme asset")
-                    .build()
-                    .open(Some(&parent), gio::Cancellable::NONE, move |result| {
-                        if let (Ok(file), Some(preview)) = (result, weak.upgrade())
-                            && let Some(path) = file.path()
-                        {
-                            let result =
-                                read_asset(&path).and_then(|text| write_asset(asset, &text));
-                            preview.theme_result(result);
-                        }
-                    });
-            });
+    /// The app's own colors and type, under any imported stylesheet.
+    pub fn dress(&self, css: String) {
+        if self.theme.borrow().look != css {
+            self.theme.borrow_mut().look = css;
+            self.update_page();
         }
-        let weak = Rc::downgrade(self);
-        import.connect_clicked(move |_| {
-            let Some(preview) = weak.upgrade() else {
-                return;
-            };
-            let input = url.text();
-            let Some(uri) = parse_theme_url(input.as_str()) else {
-                preview.status("Enter an HTTP or HTTPS theme URL.");
-                return;
-            };
-            let request = webkit6::soup::Message::from_uri("GET", &uri);
-            let session = webkit6::soup::Session::new();
-            session.set_timeout(15);
-            let weak = Rc::downgrade(&preview);
-            let message = request.clone();
-            session.send_and_read_async(
-                &request,
-                glib::Priority::DEFAULT,
-                gio::Cancellable::NONE,
-                move |result| {
-                    let Some(preview) = weak.upgrade() else {
-                        return;
-                    };
-                    let outcome = if message.status() != webkit6::soup::Status::Ok {
-                        Err(format!("Theme download returned {:?}", message.status()))
-                    } else {
-                        result
-                            .map_err(|error| error.to_string())
-                            .and_then(|bytes| decode_asset(&bytes))
-                            .and_then(|text| write_asset("active.css", &text))
-                    };
-                    preview.theme_result(outcome);
-                },
-            );
-        });
-        let weak = Rc::downgrade(self);
-        reset.connect_clicked(move |_| {
-            if let Some(preview) = weak.upgrade() {
-                preview.theme_result(
-                    write_asset("active.css", "").and_then(|()| write_asset("active.html", "")),
-                );
-            }
-        });
     }
 
-    fn theme_result(&self, result: Result<(), String>) {
-        match result {
-            Ok(()) => {
-                *self.theme.borrow_mut() = load_theme();
-                self.status("");
-                self.update_page();
-            }
-            Err(error) => self.status(&error),
+    /// Use a stylesheet or a template from a file.
+    pub fn import_theme(&self, path: &Path, template: bool) -> Result<(), String> {
+        let text = read_asset(path)?;
+        if !template {
+            return self.use_css(&text);
         }
+        if !text.contains("{%content%}") {
+            return Err("The template has no {%content%} to put the note at.".into());
+        }
+        write_asset("active.html", &text)?;
+        self.reload_theme();
+        Ok(())
+    }
+
+    pub fn use_css(&self, text: &str) -> Result<(), String> {
+        write_asset("active.css", text)?;
+        self.reload_theme();
+        Ok(())
+    }
+
+    pub fn clear_theme(&self) {
+        let cleared = write_asset("active.css", "").and_then(|()| write_asset("active.html", ""));
+        self.status(cleared.err().as_deref().unwrap_or_default());
+        self.reload_theme();
+    }
+
+    fn reload_theme(&self) {
+        let look = std::mem::take(&mut self.theme.borrow_mut().look);
+        *self.theme.borrow_mut() = Theme {
+            look,
+            ..load_theme()
+        };
+        self.update_page();
     }
 }
 
@@ -467,14 +407,10 @@ fn write_asset(filename: &str, text: &str) -> Result<(), String> {
 fn load_theme() -> Theme {
     let folder = theme_folder();
     Theme {
+        look: String::new(),
         css: read_asset(&folder.join("active.css")).unwrap_or_default(),
         template: read_asset(&folder.join("active.html")).unwrap_or_default(),
     }
-}
-
-fn parse_theme_url(input: &str) -> Option<glib::Uri> {
-    let uri = glib::Uri::parse(input.trim(), glib::UriFlags::NONE).ok()?;
-    (matches!(uri.scheme().as_str(), "http" | "https") && uri.host().is_some()).then_some(uri)
 }
 
 fn apply_template(template: &str, title: &str, markup: &str, style: &str) -> String {
@@ -522,6 +458,7 @@ fn export_document(title: &str, markup: &str, theme: &Theme) -> String {
         css.push_str(&embed_fonts(KATEX_CSS, |_| true));
     }
     css.push_str(&format!("@media (prefers-color-scheme: light) {{ {HIGHLIGHT_LIGHT} }} @media (prefers-color-scheme: dark) {{ {HIGHLIGHT_DARK} }}"));
+    css.push_str(&theme.look);
     css.push_str(&theme.css);
     let html = apply_template(&theme.template, title, markup, &theme.css);
     let mut scripts = String::new();
@@ -553,6 +490,7 @@ mod tests {
     #[test]
     fn export_stays_local_and_uses_template_slots() {
         let theme = Theme {
+            look: ":root { --paper: #123456; }".into(),
             css: "#wrapper { color: red }".into(),
             template: "<h1>{%title%}</h1>{%style%}{%content%}".into(),
         };
@@ -561,6 +499,5 @@ mod tests {
         assert!(output.contains("default-src 'none'") && output.contains("<p>Example</p>"));
         assert!(!output.contains("<script src=") && !output.contains(BASE));
         assert!(output.contains("data:font/woff2;base64,"));
-        assert!(parse_theme_url("file:///tmp/theme.css").is_none());
     }
 }

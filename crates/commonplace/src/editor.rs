@@ -3,6 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -16,10 +17,12 @@ use commonplace_core::config::Config;
 use commonplace_core::note::Note;
 use commonplace_core::store::Store;
 
+use crate::linked::LinkedLine;
 use crate::markdown::{self, Edit};
 use crate::page::Page;
+use crate::prefs::Prefs;
 use crate::tagline::TagLine;
-use crate::theme::PageColors;
+use crate::theme::Look;
 
 pub const AUTOSAVE_MS: u64 = 350;
 const NOTICE_SECS: u64 = 12;
@@ -68,6 +71,7 @@ pub struct Editor {
     /// Takes back what the last notice reported.
     pub undo: gtk4::Button,
     pub tags: Rc<TagLine>,
+    pub linked: LinkedLine,
     notice_wait: Debounce,
     pub page: Rc<Page>,
     blank: gtk4::Box,
@@ -83,15 +87,18 @@ pub struct Editor {
 }
 
 impl Editor {
-    pub fn new(colors: &PageColors, tags: Rc<TagLine>) -> Self {
+    pub fn new(look: &Look, prefs: &Prefs, tags: Rc<TagLine>, linked: LinkedLine) -> Self {
         let view = sourceview5::View::new();
         view.set_wrap_mode(gtk4::WrapMode::WordChar);
         view.set_top_margin(34);
         view.set_bottom_margin(140);
-        view.set_pixels_below_lines(5);
-        view.set_pixels_inside_wrap(5);
         view.add_css_class("cp-page");
-        let page = Rc::new(Page::new(view.create_pango_context(), colors));
+        let page = Rc::new(Page::new(
+            view.create_pango_context(),
+            &look.colors,
+            prefs.into(),
+        ));
+        space_lines(&view, &page);
         let scratch = page.buffer("");
         view.set_buffer(Some(&scratch));
         let scroll = gtk4::ScrolledWindow::builder()
@@ -150,6 +157,7 @@ impl Editor {
         foot.append(&recover);
         foot.append(&word_count);
         pane.append(&overlay);
+        pane.append(&linked.root);
         pane.append(&foot);
         Self {
             view,
@@ -157,6 +165,7 @@ impl Editor {
             recover,
             undo,
             tags,
+            linked,
             notice_wait: Debounce::default(),
             page,
             blank,
@@ -169,6 +178,19 @@ impl Editor {
             documents: HashMap::new(),
             active: None,
             failed: None,
+        }
+    }
+
+    /// Set the page again, after a change of theme or settings.
+    pub fn dress(&self, look: &Look, prefs: &Prefs) {
+        self.page.color(&look.colors);
+        self.page.set(prefs.into());
+        space_lines(&self.view, &self.page);
+        let width = self.scroll.hadjustment().page_size() as i32;
+        if width > 0 {
+            let margin = self.page.fit(width);
+            self.view.set_left_margin(margin);
+            self.view.set_right_margin(margin);
         }
     }
 
@@ -494,6 +516,12 @@ pub fn buffer_text(buffer: &impl IsA<gtk4::TextBuffer>) -> String {
 }
 
 /// Keep the text column centered at its measure as the pane resizes.
+fn space_lines(view: &sourceview5::View, page: &Page) {
+    let gap = page.line_gap();
+    view.set_pixels_below_lines(gap);
+    view.set_pixels_inside_wrap(gap);
+}
+
 fn fit_measure(scroll: &gtk4::ScrolledWindow, view: &sourceview5::View, page: &Rc<Page>) {
     let pending = Rc::new(Cell::new(false));
     let view = view.downgrade();
@@ -567,7 +595,7 @@ fn renumber_and_end_action(buffer: &gtk4::TextBuffer) {
 
 pub fn wire_editing(
     view: &sourceview5::View,
-    auto_pair: bool,
+    prefs: Rc<RefCell<Prefs>>,
     titles: impl Fn() -> Vec<String> + 'static,
     follow: impl Fn(&str) + 'static,
 ) {
@@ -584,6 +612,8 @@ pub fn wire_editing(
         let Some(view) = weak.upgrade() else {
             return Propagation::Proceed;
         };
+        let prefs = prefs.borrow();
+        let auto_pair = prefs.auto_pair;
         let ctrl = mods.contains(ModifierType::CONTROL_MASK);
         let alt = mods.contains(ModifierType::ALT_MASK);
         let shift = mods.contains(ModifierType::SHIFT_MASK);
@@ -665,8 +695,11 @@ pub fn wire_editing(
             }
             return Propagation::Stop;
         }
+        let step = prefs.step();
         let edit = match (key, ctrl, alt, shift) {
-            (Key::Return | Key::KP_Enter, false, false, false) => markdown::newline(&text, range),
+            (Key::Return | Key::KP_Enter, false, false, false) if prefs.continue_lists => {
+                markdown::newline(&text, range)
+            }
             (Key::Return | Key::KP_Enter, true, false, false) => {
                 if let Some(target) = markdown::wiki_at(&text, range.start) {
                     follow(target);
@@ -682,10 +715,14 @@ pub fn wire_editing(
             (Key::F6, false, false, false) => Some(markdown::reference(&text, range, false)),
             (Key::F7, false, false, false) => Some(markdown::reference(&text, range, true)),
             (Key::t, true, true, false) => markdown::task_at(&text, range.start, false),
-            (Key::l, true, true, false) => markdown::cycle_marker(&text, range),
+            (Key::l, true, true, false) => markdown::cycle_marker(&text, range, &prefs.bullet),
             (Key::l, true, false, true) => Some(markdown::wrap(&text, range, "[[", "]]")),
-            (Key::b, true, false, false) => Some(markdown::wrap(&text, range, "**", "**")),
-            (Key::i, true, false, false) => Some(markdown::wrap(&text, range, "*", "*")),
+            (Key::b, true, false, false) => {
+                Some(markdown::wrap(&text, range, &prefs.bold, &prefs.bold))
+            }
+            (Key::i, true, false, false) => {
+                Some(markdown::wrap(&text, range, &prefs.italic, &prefs.italic))
+            }
             (Key::y, true, false, false) => Some(markdown::wrap(&text, range, "~~", "~~")),
             (Key::Up | Key::Down, true, true, false) => {
                 markdown::move_block(&text, range, key == Key::Up)
@@ -697,15 +734,16 @@ pub fn wire_editing(
                 Some(markdown::heading(&text, range, key == Key::bracketright))
             }
             (Key::bracketleft | Key::bracketright, true, false, false) => {
-                markdown::indent(&text, range, key == Key::bracketleft, true)
+                markdown::indent(&text, range, key == Key::bracketleft, true, &step)
             }
             (Key::Tab, false, false, false) if range.is_empty() => {
                 markdown::complete_reference(&text, range.start, &titles)
                     .or_else(|| markdown::task_tab(&text, range.start))
-                    .or_else(|| markdown::indent(&text, range, false, false))
+                    .or_else(|| markdown::indent(&text, range, false, prefs.tab_indents, &step))
             }
             (Key::Tab | Key::ISO_Left_Tab, false, alt, shift) => {
-                markdown::indent(&text, range, key == Key::ISO_Left_Tab || shift, alt)
+                let out = key == Key::ISO_Left_Tab || shift;
+                markdown::indent(&text, range, out, alt || prefs.tab_indents, &step)
             }
             (Key::BackSpace, false, false, false) if auto_pair && range.is_empty() => {
                 markdown::remove_pair(&text, range.start)
@@ -774,8 +812,15 @@ pub fn wire_editing(
     view.add_controller(click);
 }
 
-pub fn launch_external(parent: &gtk4::ApplicationWindow, path: &Path) -> Result<(), String> {
-    if let Some(command) = std::env::var_os("EDITOR").filter(|value| !value.is_empty()) {
+pub fn launch_external(
+    parent: &gtk4::ApplicationWindow,
+    path: &Path,
+    chosen: &str,
+) -> Result<(), String> {
+    let command = Some(OsString::from(chosen))
+        .filter(|value| !value.is_empty())
+        .or_else(|| std::env::var_os("EDITOR").filter(|value| !value.is_empty()));
+    if let Some(command) = command {
         let words = glib::shell_parse_argv(&command).map_err(|error| error.to_string())?;
         let (program, args) = words
             .split_first()

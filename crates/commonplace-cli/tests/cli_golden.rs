@@ -497,6 +497,22 @@ fn search_saved_slot_uses_the_config_store() {
 }
 
 #[test]
+fn whole_tag_setting_applies_to_searches() {
+    let sandbox = seeded("strict");
+    sandbox.write_note("art.md", "Art\n\n#art\n");
+    sandbox.write_note("craft.md", "Craft\n\n#artful\n");
+    let found = |sandbox: &Sandbox| sandbox.run(&["search", "#art"]).1;
+    assert!(found(&sandbox).contains("Craft"));
+    let config = std::fs::read_to_string(&sandbox.config).unwrap_or_default();
+    std::fs::write(&sandbox.config, format!("strict_tags = \"true\"\n{config}")).unwrap();
+    let strict = found(&sandbox);
+    assert!(
+        strict.contains("Art") && !strict.contains("Craft"),
+        "{strict}"
+    );
+}
+
+#[test]
 fn export_verb_writes_and_reports() {
     let sandbox = seeded("export");
     let out = sandbox.scratch("export-out");

@@ -12,22 +12,16 @@ bloggers kept open all day. nvALT (Brett Terpstra) kept it alive and
 grew it. nvUltra (Brett Terpstra and Fletcher Penney) carries the line
 forward on the Mac. Commonplace carries it to Linux.
 
+![A search for "heading" with its matches marked in the list and on the page](data/screenshots/dark.png)
+
 ## Status
 
-The app is alive. The behavior contract lives
-in `spec.md`; the phase-by-phase port plan (which upstream code
-lands when) lives in `roadmap.md`. Research notes that feed those
-phases live in `research/`. The engine loads, searches, sorts,
-filters, writes, tags, links, renders, and exports a notes folder
-headlessly (Phases 1-7), `commonplace-cli` drives all of it from the
-shell (Phases 8-9, v0.5.0; see the CLI section below), and the GTK4
-app runs: the two-pane shell, the live list over a watched folder,
-and the one-field search machine (Phases 10-11, v0.6.0). The GTK
-editor has autosave, per-note undo, and Markdown shortcuts
-(Phases 12-14, v0.7.0). Live Markdown preview and collections shipped
-in v0.8.0, v0.9.0 gave notes a typeset page, and v0.10.0 added tags,
-bookmarks, and renaming in the app. Deep links and preferences are
-ahead.
+The app and the CLI both run. The app has
+the search field, a typeset editor, live preview, collections, tags,
+bookmarks, links from other programs, themes, and preferences. An
+importer for Simplenote archives and a packaged install are next, and
+then 1.0. `spec.md` holds the behavior contract and `roadmap.md` the
+plan.
 
 ## What it does
 
@@ -36,7 +30,8 @@ ahead.
 - A page worth reading. Notes are set in Source Serif 4 on a centered
   column, with heading marks in the margin and wrapped list items
   aligned. Markdown stays visible and steps back. Light and dark
-  follow the desktop.
+  follow the desktop, and the face, size, and colors are yours to
+  change.
 - Notes are plain files (`.txt`, `.md`) in a folder you own. The index
   is derived and rebuildable; delete it and nothing is lost.
 - A CLI (`commonplace-cli`) with a machine surface, because the engine
@@ -47,6 +42,8 @@ ahead.
 - Preview and export for Markdown/MultiMarkdown, in the nvALT/nvUltra
   tradition. The desktop preview supports offline math, diagrams,
   and code highlighting.
+- `commonplace://` links that find a note, make one, or save a web
+  page as Markdown.
 
 Feature-level parity targets (NV core, nvALT, nvUltra) are pinned in
 `spec.md` with the research citations behind them.
@@ -100,13 +97,14 @@ toggle a task. Ctrl+Alt+L cycles list markers. F6 and F7 insert or jump
 between reference links and footnotes. Ctrl+Shift+K toggles the word
 count. Highlighting and word count pause past 300 × 1024 characters.
 
-Ctrl+Shift+E opens the note with `$EDITOR`. If it is unset, choose an
-editor executable. Commonplace reloads edits made by the external
+Ctrl+Shift+E opens the note in another editor: the command from
+Preferences, or `$EDITOR`. If neither is set, choose a program. Commonplace reloads edits made by the external
 editor when the note is clean.
 
 Ctrl+click a `[[link]]`, or press Ctrl+Return inside it, to open the
 note it names. Alt+Left goes back. If no note has that title, it goes
-to the field and Return creates it.
+to the field and Return creates it. The line under the page names the
+notes that link to the open one.
 
 ## Organizing
 
@@ -137,11 +135,7 @@ from the sliced preview of a large note, with its fonts inside the
 file. Ambiguous transclusions stay
 literal and list their candidate paths.
 
-Use **Preview theme** in the menu to import a CSS file, a CSS URL, or an HTML template.
-Themes live under `$XDG_DATA_HOME/commonplace/preview-themes` (by
-default `~/.local/share/commonplace/preview-themes`). CSS can target
-`#wrapper`. A template inserts the note at `{%content%}` and can use
-`{%title%}` and `{%style%}`.
+![The editor and the live preview side by side in the light palette](data/screenshots/light.png)
 
 The menu at the left of the bar switches between folders. **Add a
 folder** adds a collection and **Folder settings** chooses allowed extensions and
@@ -149,6 +143,66 @@ the default for new notes. Enter a title such as `Research/Entry` to
 create `Entry` in the `Research` subfolder. Each collection searches
 its own folder. The CLI continues to use `notes_dir` or its per-call
 `--dir` override.
+
+## Preferences and themes
+
+Ctrl+comma opens Preferences. Every change shows at once.
+
+- **Page** has the colors and the type: light, dark, or the desktop's
+  choice, a theme for each, the face, size, line height, and the
+  number of letters in a line. The preview uses the same settings.
+- **Notes** has the main folder, title completion, whole-name tag
+  matching, what Return does in the list, the other editor's command,
+  and whether saved web pages keep only the article.
+- **Writing** has paired brackets, list continuation, indentation, and
+  which marks the bold, slant, and list keys type.
+
+![The same window in nvALT's Paper theme](data/screenshots/paper.png)
+
+Themes are nvALT `.theme` files (JSON). Import one in Preferences, from
+a file or a web address, or put it in `~/.local/share/commonplace/themes`. The window takes its
+colors from the theme's page, and an open window follows edits to the
+file. Colors that would be hard to read on the theme's background are
+adjusted. Font sizes in a theme are ignored, since those are settings.
+
+The preview also takes a stylesheet or an HTML template of its own, at
+the end of the Page settings. They live in
+`~/.local/share/commonplace/preview-themes`. CSS can target
+`#wrapper`. A template inserts the note at `{%content%}` and can use
+`{%title%}` and `{%style%}`.
+
+Settings are plain keys in the config file described below. Only
+choices that differ from the defaults are written.
+
+## Links from other programs
+
+Commonplace answers `commonplace://` links, and `x-nvultra://` links
+in the same shape. `nvalt://` and `nv://` links also work when passed
+on the command line. A link opens in the window that is already
+running.
+
+| Link | What it does |
+|---|---|
+| `commonplace://find/black%20holes` | Open the note with this title, or search for the words |
+| `commonplace://make?title=A&txt=B&tags=x,y` | Create a note. `html=` takes HTML instead of `txt=` |
+| `commonplace://make?url=https%3A%2F%2F...` | Save a web page as a Markdown note |
+| `commonplace://markdownify?url=...&readability=0` | The same. `readability=0` keeps the whole page, and `1` only the article |
+| `commonplace://add-theme?url=...` | Add a `.theme` file, or a `.css` file for the preview, after asking |
+
+**Copy link** in a note's menu copies its `find` link. **Save a web
+page** (Ctrl+Shift+U) asks for an address and starts with the one on
+the clipboard. Commonplace contacts a website only for these commands.
+
+To let the desktop hand links over, install the desktop file from this
+repository after putting `commonplace` on your `PATH`:
+
+```sh
+install -Dm644 data/io.github.virinvictus.Commonplace.desktop -t ~/.local/share/applications
+update-desktop-database ~/.local/share/applications
+```
+
+There is no global hotkey. Bind a key to `commonplace` in the desktop
+instead: a second launch brings the running window forward.
 
 ## CLI
 
@@ -207,7 +261,9 @@ notes_dir = "~/Documents/Notes"
 ```
 
 The default notes folder is `~/Documents/Notes`. Saved searches use
-the nvUltra hotkey slots (`0`-`9`) and are shared with the app.
+the nvUltra hotkey slots (`0`-`9`) and are shared with the app. The
+app writes only the keys it changed, so an edit made elsewhere while
+it runs is kept.
 
 ## Reporting issues
 

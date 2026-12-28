@@ -36,6 +36,7 @@ const KEYS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Ctrl R", "Rename in the list"),
             ("Ctrl Shift T", "Add tags"),
+            ("Ctrl Shift U", "Save a web page as a note"),
             ("Ctrl Shift D", "Bookmark, or remove the bookmark"),
             ("Ctrl 1 to 9", "Open a bookmark"),
             ("Ctrl Shift 0 to 9", "Run a saved search"),
@@ -47,6 +48,7 @@ const KEYS: &[(&str, &[(&str, &str)])] = &[
         "Window",
         &[
             ("F9", "Tags and bookmarks"),
+            ("Ctrl ,", "Preferences"),
             ("Ctrl Alt P", "Live preview"),
             ("Ctrl Shift K", "Word count"),
             ("Ctrl Shift E", "Open in another editor"),

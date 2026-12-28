@@ -12,7 +12,7 @@ use gtk4::pango;
 use gtk4::prelude::*;
 use sourceview5::prelude::BufferExt as _;
 
-use crate::fonts::SERIF;
+use crate::prefs::Prefs;
 use crate::styles::{self, Style};
 use crate::theme::PageColors;
 
@@ -22,17 +22,19 @@ pub struct Setting {
     pub family: String,
     /// Body size in pixels.
     pub size: f64,
+    /// Line height as a multiple of the size.
+    pub leading: f64,
     /// The widest the text column gets, in pixels.
     pub measure: i32,
 }
 
-impl Default for Setting {
-    fn default() -> Self {
+impl From<&Prefs> for Setting {
+    fn from(prefs: &Prefs) -> Self {
         Self {
-            family: SERIF.to_owned(),
-            size: 18.0,
-            // About 66 characters of Source Serif 4 at 18 px.
-            measure: 620,
+            family: prefs.page_font.clone(),
+            size: prefs.page_size,
+            leading: prefs.page_leading,
+            measure: prefs.measure(),
         }
     }
 }
@@ -76,7 +78,7 @@ pub struct Page {
 }
 
 impl Page {
-    pub fn new(context: pango::Context, colors: &PageColors) -> Self {
+    pub fn new(context: pango::Context, colors: &PageColors, setting: Setting) -> Self {
         let table = gtk4::TextTagTable::new();
         let tags = Style::ALL.map(|style| {
             let tag = gtk4::TextTag::new(Some(&format!("cp-{style:?}").to_lowercase()));
@@ -92,7 +94,7 @@ impl Page {
             hangs: RefCell::default(),
             sheets: RefCell::default(),
             context,
-            setting: RefCell::default(),
+            setting: RefCell::new(setting),
             margin: Cell::new(MARGIN),
         };
         page.shape();
@@ -134,6 +136,7 @@ impl Page {
                     tag.set_scale(0.8);
                     tag.set_indent(14);
                 }
+                Style::CodeTop => tag.set_pixels_above_lines(7),
                 Style::Table | Style::CodeSpan => {
                     tag.set_family(Some("monospace"));
                     tag.set_scale(0.8);
@@ -182,6 +185,26 @@ impl Page {
         }
         self.found.set_background(Some(&colors.mark));
         self.found.set_foreground(Some(&colors.text));
+    }
+
+    /// Set the page another way.
+    pub fn set(&self, setting: Setting) {
+        *self.setting.borrow_mut() = setting;
+        for hang in self.hangs.borrow().iter() {
+            hang.width.set(self.width_of(&hang.prefix, hang.heading));
+        }
+        self.place_hangs();
+    }
+
+    /// The pixels to add between lines for the chosen line height.
+    pub fn line_gap(&self) -> i32 {
+        let setting = self.setting.borrow();
+        let mut font = pango::FontDescription::new();
+        font.set_family(&setting.family);
+        font.set_absolute_size(setting.size * f64::from(pango::SCALE));
+        let metrics = self.context.metrics(Some(&font), None);
+        let natural = f64::from(metrics.ascent() + metrics.descent()) / f64::from(pango::SCALE);
+        (setting.size * setting.leading - natural).round().max(0.0) as i32
     }
 
     /// Center the measure in a view this wide. Returns the margin the

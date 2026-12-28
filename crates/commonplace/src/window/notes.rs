@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use commonplace_core::fold::fold;
-use commonplace_core::links::{LinkTarget, LinkTargets};
+use commonplace_core::links::{LinkIndex, LinkTarget, LinkTargets};
 use commonplace_core::query::{creation, tag_query};
 use commonplace_core::store::{RenamePreview, WriteError};
 use commonplace_core::tags::note_tags;
@@ -48,6 +48,12 @@ pub(super) fn ask(state: &Shared, ask: Ask) {
         }
         Ask::AddTags(tags) => edit_tags(state, &selected(state), &tags, &[]),
         Ask::RemoveTag(tag) => edit_tags(state, &selected(state), &[], &[tag]),
+        Ask::OpenNote(path) => {
+            if flush_editor(state) {
+                open_note(state, &path, "");
+            }
+        }
+        Ask::Search(query) => search_for(state, &query),
         Ask::Leave => {
             let borrowed = state.borrow();
             if borrowed.editor.has_note() {
@@ -258,16 +264,15 @@ pub(super) fn save_config(state: &Shared) {
     {
         let mut borrowed = state.borrow_mut();
         let super::State {
-            config,
-            bookmarks,
-            editor,
-            config_path,
-            ..
+            config, bookmarks, ..
         } = &mut *borrowed;
         bookmarks.write(config);
-        if let Err(error) = config.save(config_path) {
-            editor.message(&format!("Could not save the settings. {error}"));
-        }
+    }
+    if let Err(error) = super::save_settings(state) {
+        let borrowed = state.borrow();
+        borrowed
+            .editor
+            .message(&format!("Could not save the settings. {error}"));
     }
     describe(state);
 }
@@ -377,6 +382,40 @@ pub(super) fn show_tags(state: &Shared) {
         .map(note_tags)
         .collect();
     borrowed.editor.tags.show(chips(&tags), tags.len());
+}
+
+/// Show what links to the open note.
+pub(super) fn show_links(state: &Shared) {
+    let mut borrowed = state.borrow_mut();
+    let super::State {
+        store,
+        links,
+        editor,
+        ..
+    } = &mut *borrowed;
+    let notes = store.notes();
+    let open = editor
+        .active_path()
+        .and_then(|path| notes.iter().position(|note| note.path == path));
+    let Some(open) = open else {
+        editor.linked.show("", Vec::new());
+        return;
+    };
+    let revision = store.revision();
+    if links.0 != Some(revision) {
+        *links = (Some(revision), LinkIndex::build(notes));
+    }
+    let mut sources: Vec<_> = links.1.backlinks_for(open).definite.to_vec();
+    sources.retain(|source| *source != open);
+    sources.sort_by_key(|source| std::cmp::Reverse(notes[*source].mtime));
+    let named = |source: &usize| {
+        let note = &notes[*source];
+        (note.display_title().to_owned(), note.path.clone())
+    };
+    let title = notes[open].display_title();
+    editor
+        .linked
+        .show(title, sources.iter().map(named).collect());
 }
 
 pub(super) fn focus_tags(state: &Shared) {
@@ -563,10 +602,6 @@ fn confirm_rename(state: &Shared, path: &Path, title: &str, links: RenamePreview
         return;
     };
     let text = Box::new(Orientation::Vertical, 6);
-    text.set_margin_top(22);
-    text.set_margin_bottom(20);
-    text.set_margin_start(26);
-    text.set_margin_end(26);
     let line = |text: &str, class: &str| {
         let label = Label::new(Some(text));
         label.set_xalign(0.0);
@@ -639,44 +674,14 @@ fn confirm_rename(state: &Shared, path: &Path, title: &str, links: RenamePreview
         }
     }
     drop(borrowed);
-    let cancel = Button::with_label("Cancel");
-    let accept = Button::with_label("Rename");
-    accept.add_css_class("suggested-action");
-    let buttons = Box::new(Orientation::Horizontal, 8);
-    buttons.set_halign(Align::End);
-    buttons.set_margin_top(18);
-    buttons.append(&cancel);
-    buttons.append(&accept);
-    text.append(&buttons);
-    let dialog = Window::builder()
-        .transient_for(&parent)
-        .modal(true)
-        .title("Rename")
-        .resizable(false)
-        .child(&text)
-        .build();
-    dialog.add_css_class("commonplace");
-    vir_gtk::widgets::close_on_escape(&dialog);
-    let close = dialog.downgrade();
-    cancel.connect_clicked(move |_| {
-        if let Some(dialog) = close.upgrade() {
-            dialog.close();
-        }
-    });
-    let (weak, close) = (Rc::downgrade(state), dialog.downgrade());
+    let weak = Rc::downgrade(state);
     let (path, title) = (path.to_owned(), title.to_owned());
-    accept.connect_clicked(move |_| {
-        if let Some(dialog) = close.upgrade() {
-            dialog.close();
-        }
+    super::confirm(&parent, &text, "Rename", move || {
         let Some(state) = weak.upgrade() else { return };
         if let Some(now) = apply_rename(&state, &path, &title, &links) {
             confirm_rename(&state, &path, &title, now, true);
         }
     });
-    dialog.set_default_widget(Some(&accept));
-    accept.grab_focus();
-    dialog.present();
 }
 
 // -- the trash ---------------------------------------------------------------------

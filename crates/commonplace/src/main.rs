@@ -7,8 +7,9 @@
 
 use std::path::PathBuf;
 
-use gtk4::Application;
+use gtk4::gio::ApplicationFlags;
 use gtk4::prelude::*;
+use gtk4::{Application, ApplicationWindow};
 
 use commonplace_app::fonts;
 use commonplace_app::window::{self, app_id};
@@ -23,12 +24,34 @@ fn main() {
     // flip; `true` falls back dark until the portal answers.
     vir_gtk::theme::install_default(true);
 
-    let app = Application::builder().application_id(app_id()).build();
+    let app = Application::builder()
+        .application_id(app_id())
+        .flags(ApplicationFlags::HANDLES_OPEN)
+        .build();
     app.connect_activate(|app| {
-        let folder = notes_folder();
-        window::build(app, folder);
+        show(app);
+    });
+    // Links and files, from the command line or the desktop. A second
+    // launch hands its own over to the window that is already open.
+    app.connect_open(|app, files, _| {
+        let window = show(app);
+        for file in files {
+            let link = file.uri().to_variant();
+            ActionGroupExt::activate_action(&window, "open-link", Some(&link));
+        }
     });
     app.run();
+}
+
+/// Bring the window forward, making it the first time.
+fn show(app: &Application) -> ApplicationWindow {
+    let window = app
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<ApplicationWindow>().ok())
+        .unwrap_or_else(|| window::build(app, notes_folder()));
+    window.present();
+    window
 }
 
 /// The notes folder from the shared config (spec §6): the same file

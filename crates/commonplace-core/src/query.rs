@@ -589,6 +589,22 @@ pub fn find_needles(text: &str, needles: &[String]) -> Vec<std::ops::Range<usize
     joined
 }
 
+/// Read `#word` as the whole name of a tag, like `tag:word` (row 57's
+/// strict mode).
+pub fn strict_tags(expr: Expr) -> Expr {
+    let all = |items: Vec<Expr>| items.into_iter().map(strict_tags).collect();
+    match expr {
+        Expr::TagWord { name, .. } => Expr::TagWord {
+            name,
+            prefix: false,
+        },
+        Expr::And(items) => Expr::And(all(items)),
+        Expr::Or(items) => Expr::Or(all(items)),
+        Expr::Not(inner) => Expr::Not(Box::new(strict_tags(*inner))),
+        plain => plain,
+    }
+}
+
 /// Match a parsed expression against already-folded fields plus the
 /// note's folded tag titles (row 64's store feeding row 57's tag
 /// words). Pure and naive: the oracle the incremental filter in
@@ -604,18 +620,15 @@ pub fn matches(expr: &Expr, folded_title: &str, folded_body: &str, folded_tags: 
             // tag-title side now that the store exists: `#word` is a
             // folded PREFIX match over tag titles
             // (`NVTagTitlesMatchPrefix`, TagSearch.m:126-139); the
-            // full-name `tag:` operator requires the whole name. The
-            // strict full-name toggle arrives with preferences
-            // (Phase 19).
-            let literal = format!("#{name}");
-            let literal_hit = needle_matches(&literal, folded_title, folded_body);
+            // full-name `tag:` operator requires the whole name, so
+            // the literal rule cannot apply to it: "#art" is also the
+            // start of "#artful".
             let folded_name = fold(name);
-            let title_hit = if *prefix {
-                folded_tags.iter().any(|tag| tag.starts_with(&folded_name))
-            } else {
-                folded_tags.contains(&folded_name)
-            };
-            literal_hit || title_hit
+            if !prefix {
+                return folded_tags.contains(&folded_name);
+            }
+            needle_matches(&format!("#{name}"), folded_title, folded_body)
+                || folded_tags.iter().any(|tag| tag.starts_with(&folded_name))
         }
         Expr::And(items) => items
             .iter()

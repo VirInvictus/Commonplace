@@ -27,6 +27,9 @@ pub fn excerpt(body: &str, needles: &[String]) -> Excerpt {
     let start = text_start(body);
     let rest = &body[start..];
     let mut from = 0;
+    // Marks are read from the start of the line, so a cut inside a
+    // marked phrase leaves no loose end.
+    let mut line_start = 0;
     if !needles.is_empty()
         && let Some(line) = rest
             .split_inclusive('\n')
@@ -37,7 +40,7 @@ pub fn excerpt(body: &str, needles: &[String]) -> Excerpt {
             })
             .find(|(_, line)| !find_needles(line, needles).is_empty())
     {
-        from = line.0;
+        (from, line_start) = (line.0, line.0);
         // A match deep in a long line would sit past the cut.
         let hit = find_needles(line.1, needles)[0].start;
         if line.1[..hit].chars().count() > 60 {
@@ -49,6 +52,9 @@ pub fn excerpt(body: &str, needles: &[String]) -> Excerpt {
             from += line.1[lead..hit]
                 .find(' ')
                 .map_or(lead, |space| lead + space + 1);
+            if from - line_start > SOURCE_BYTES {
+                line_start = from;
+            }
         }
     }
     let mut end = rest.len().min(from + SOURCE_BYTES);
@@ -59,7 +65,7 @@ pub fn excerpt(body: &str, needles: &[String]) -> Excerpt {
     if rest[..from].chars().any(|ch| !ch.is_whitespace()) {
         text.push('…');
     }
-    text.push_str(&plain(&rest[from..end]));
+    text.push_str(&plain(&rest[line_start..end], from - line_start));
     if let Some((cut, _)) = text.char_indices().nth(EXCERPT_CHARS) {
         text.truncate(cut);
     }
@@ -88,8 +94,8 @@ fn text_start(body: &str) -> usize {
     body.len()
 }
 
-/// Markdown as running text.
-fn plain(source: &str) -> String {
+/// Markdown as running text, without its first bytes.
+fn plain(source: &str, skip: usize) -> String {
     // A leading line keeps the scanner from reading a title into it.
     let text = format!("-\n{source}");
     let styled = styles::scan(&text);
@@ -103,7 +109,7 @@ fn plain(source: &str) -> String {
     let mut out = String::new();
     let mut space = false;
     let mut hide = hidden.iter().peekable();
-    for (at, ch) in text.char_indices().skip(2) {
+    for (at, ch) in text.char_indices().filter(|(at, _)| *at >= skip + 2) {
         while hide.peek().is_some_and(|range| range.end <= at) {
             hide.next();
         }
@@ -182,6 +188,13 @@ mod tests {
         let deep = format!("T\n{}needle here", "word ".repeat(60));
         let shown = excerpt(&deep, &["needle".into()]);
         assert!(shown.text.starts_with("…word") && shown.found[0].start < 50);
+        let marked = format!("T\n{}==the cheap needle== and on", "word ".repeat(20));
+        let shown = excerpt(&marked, &["needle".into()]);
+        assert!(
+            shown.text.ends_with("the cheap needle and on"),
+            "{}",
+            shown.text
+        );
         // A match in the title alone keeps the opening lines.
         assert_eq!(excerpt("Needle\nbody", &["needle".into()]).text, "body");
     }

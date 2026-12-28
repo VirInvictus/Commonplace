@@ -670,11 +670,15 @@ Viaduct (house §Q5: MimeType → HANDLES_OPEN → connect_open with a
 window-present retry loop → activation presents, never duplicates;
 main.rs:132-181, 304-308).
 
-- [ ] route table (find/make/markdownify/add-theme/bare-host)
-- [ ] `x-nvultra://find` shape compatibility
-- [ ] `.desktop` scheme-handler registration
-- [ ] single-instance activation routing URLs to the running window
-- [ ] docs carried: spec rows, patchnotes entry, README automation section
+- [x] upstream moved from 6a4c000 to bceb771 (nvALT 3.1.1): dynamic
+      light/dark themes, line-height controls, and backlinks in the
+      window are taken here. The Note Graph window is cut
+- [x] route table (find/make/markdownify/add-theme/bare-host), with
+      page import pulled forward from Phase 21
+- [x] `x-nvultra://find` shape compatibility
+- [x] `.desktop` scheme-handler registration
+- [x] single-instance activation routing URLs to the running window
+- [x] docs carried: spec rows, patchnotes entry, README automation section
 
 ## Phase 19: App: preferences + theming
 
@@ -703,12 +707,13 @@ Deliverables: prefs model (typed config structs + GTK UI), theme
 file format = nvALT-compatible `.theme` JSON where feasible [ALT
 interoperability, map §1.5 NVTheme] and plain CSS preview themes.
 
-- [ ] prefs model (typed config structs)
-- [ ] the five panes (General/Editing/Fonts & Colors/Notes/Debug)
-- [ ] `.theme` compatibility + CSS preview themes
-- [ ] hidden keys carried as config keys where they make sense
-- [ ] docs carried: spec rows, patchnotes entry
-- [ ] M2 fired (documentation catch-up milestone below)
+- [x] prefs model (typed config structs)
+- [x] the panes, as three pages: Page, Notes, Writing (Debug cut)
+- [x] `.theme` compatibility + CSS preview themes
+- [x] "Linked from" under the page (upstream 3.0.59)
+- [x] hidden keys carried as config keys where they make sense
+- [x] docs carried: spec rows, patchnotes entry
+- [x] M2 fired (documentation catch-up milestone below)
 
 ## Phase 20: Hardening: sync-safety, perf, large notes
 
@@ -842,7 +847,7 @@ drift it finds is fixed in the same session.
       engine and CLI verbs; spec §5 phase references re-checked;
       README's CLI usage section verified against the real verbs and
       exit codes.
-- [ ] **M2, fires at the end of Phase 19** (app arc complete): same
+- [x] **M2, fires at the end of Phase 19** (app arc complete): same
       pass over the GUI surface; README gains real screenshots and
       keyboard-flow docs; AGENTS.md's decisions and the ledger
       reconciled; every parity row touched by Phases 10-19
@@ -876,7 +881,7 @@ last three batches into five and added the design pass that leads them.
 | v0.8.0 | 15-16 | Live preview, offline rendering assets, and collections (shipped 2026-12-27) |
 | v0.9.0 | 16A | the typeset page: a design pass over the window, list, editor, and preview, with the bugs it uncovered (shipped 2026-12-27) |
 | v0.10.0 | 17 | tags UI, bookmarks, row editing, backlinks before a rename, the Trash (shipped 2026-12-27) |
-| v0.11.0 | 18-19 | the URL scheme, preferences + theming; **M2 fires here** |
+| v0.11.0 | 18-19 | the URL scheme, page import, preferences + theming, "Linked from"; **M2 fires here** (shipped 2026-12-28) |
 | v0.12.0 | 20-21 | hardening (sync-safety, perf gates into CI) + importers |
 | v0.13.0 | 22-23 | the encryption gate answered (defer past 1.0) + packaging (desktop, metainfo, Flatpak, `release.yml`) |
 | v1.0.0 | 24 | the parity audit and the contract-is-the-promise release; **M3** |
@@ -914,7 +919,11 @@ cut, verbatim tag messages).
 | Write coalescing: two independent handles; user edits cancel the write coalescer but never the fsync cadence | 4 | decided (crosswalk §10, upstream comment cited) |
 | Undo contracts: undo dirties the file; group nesting during undo; per-note stacks with stored closures | 12 | decided (crosswalk §9, upstream behavior) |
 | Modifier-hold popovers | 12 | Dropped in v0.7.0. Word count has a visible display and a keyboard toggle. |
-| GlobalPrefs fan-out: typed setting-key subscriptions with excludingSender echo suppression | 19 | decided (crosswalk §7, upstream behavior) |
+| GlobalPrefs fan-out: typed setting-key subscriptions with excludingSender echo suppression | 19 | replaced in v0.11.0: one typed `Prefs` value is compared with the last one and the window redresses once, so there is no echo to suppress |
+| Settings writes: whole file vs changed keys | 19 | decided in v0.11.0: changed keys over the current file, so the CLI, a hand edit, and the app do not undo each other |
+| Theme colors that cannot be read | 19 | decided in v0.11.0: moved toward the text color until they meet 4.5:1 (7:1 for text) |
+| Debug pane, spell check, list font | 19 | dropped in v0.11.0: the journal has the messages, libspelling would be a new dependency, and rows are set to fit |
+| Note Graph window (nvALT 3.1) | 19 | cut in v0.11.0: "Linked from" answers the question on the page |
 | Preview updates | 15 | v0.8.0 keeps the WebKit page loaded and replaces its content with source-anchor restoration. |
 | Preview math: KaTeX or MathJax | 15 | v0.8.0 bundles KaTeX and its fonts for offline use. |
 | Cmd-[0-9] namespace: bookmarks [ALT]; saved searches take Shift-Cmd-[0-9] [CP] | 17 | decided 2026-12-27 with Brandon: Ctrl+1 to 9 opens bookmarks, Ctrl+Shift+0 to 9 runs saved searches |

@@ -20,6 +20,8 @@ pub enum Style {
     Heading3,
     Quote,
     Code,
+    /// The opening fence, which gives the block room at the top.
+    CodeTop,
     Table,
     Strong,
     Emphasis,
@@ -39,7 +41,7 @@ pub enum Style {
 }
 
 impl Style {
-    pub const ALL: [Style; 21] = [
+    pub const ALL: [Style; 22] = [
         Style::Meta,
         Style::Title,
         Style::Heading1,
@@ -47,6 +49,7 @@ impl Style {
         Style::Heading3,
         Style::Quote,
         Style::Code,
+        Style::CodeTop,
         Style::Table,
         Style::Strong,
         Style::Emphasis,
@@ -108,6 +111,9 @@ pub fn scan(text: &str) -> Styled {
         let first = std::mem::take(&mut title_due);
         if fence.is_some() || markdown::fence(content).is_some() {
             let edge = markdown::fence(content).is_some();
+            if fence.is_none() {
+                found.spans.push((whole.clone(), Style::CodeTop));
+            }
             markdown::track_fence(&mut fence, content);
             if edge {
                 found.spans.push((whole.start..end, Style::Faint));
@@ -446,6 +452,7 @@ mod tests {
             only(text, Style::Code),
             ["```rust\n", "# not **this**\n", "\n", "```\n"]
         );
+        assert_eq!(only(text, Style::CodeTop), ["```rust\n"]);
         assert!(only(text, Style::Strong).is_empty());
         assert_eq!(only(text, Style::Insert), ["plain"]);
         assert_eq!(only(text, Style::Highlight), ["café"]);

@@ -36,3 +36,8 @@ async-channel = "2"
 # The freedesktop Trash (spec row 7). Its default date features are
 # only for formatting, so they stay off.
 trash = { version = "5.4", default-features = false, features = ["freedesktop"] }
+# Editor themes are JSON files (spec row 57).
+serde_json = "1.0"
+# Web pages as notes (spec row 45): the article, then its Markdown.
+dom_smoothie = "0.20"
+htmd = "0.8"

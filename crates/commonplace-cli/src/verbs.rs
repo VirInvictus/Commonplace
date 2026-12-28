@@ -207,17 +207,24 @@ fn sort_options(invocation: &Invocation) -> SortOptions {
     options
 }
 
+/// The app's whole-tag setting (row 57), so a saved search finds the
+/// same notes here.
+fn strict_tags(config: &Config) -> bool {
+    config.extra("strict_tags") == Some("true")
+}
+
 /// The filtered, sorted view: one `FilterState` fresh over the store
 /// (the incremental resume machinery is the UI's concern; the CLI
 /// always filters a whole query). An empty query filters nothing
 /// (invariant 2), so bare `search` behaves like `list`.
 fn filter_view(
     invocation: &Invocation,
-    store: &Store,
+    ctx: &Context,
 ) -> Result<Vec<usize>, commonplace_core::query::QueryError> {
     let query = invocation.positionals.join(" ");
-    let mut state = FilterState::new(sort_options(invocation));
-    state.update(&query, store.notes())
+    let mut state =
+        FilterState::new(sort_options(invocation)).with_strict_tags(strict_tags(&ctx.config));
+    state.update(&query, ctx.store.notes())
 }
 
 /// Resolve a query to one note's arena index: the Phase 3 selection
@@ -292,7 +299,8 @@ fn search_labeled(env: &Env, invocation: &Invocation, label: &'static str) -> Ve
         invocation.positionals.join(" ")
     };
     let view = {
-        let mut state = FilterState::new(sort_options(invocation));
+        let mut state =
+            FilterState::new(sort_options(invocation)).with_strict_tags(strict_tags(&ctx.config));
         match state.update(&query, ctx.store.notes()) {
             Ok(view) => view,
             Err(e) => return VerbOutput::trouble(vec![format!("query error: {e}")]),
@@ -446,7 +454,7 @@ fn export(env: &Env, invocation: &Invocation) -> VerbOutput {
     let result = if query.is_empty() {
         export_store_to_dir(&ctx.store, &out_dir, format, &ComrakRenderer)
     } else {
-        let view = match filter_view(invocation, &ctx.store) {
+        let view = match filter_view(invocation, &ctx) {
             Ok(view) => view,
             Err(e) => return VerbOutput::trouble(vec![format!("query error: {e}")]),
         };

@@ -11,12 +11,13 @@ nvUltra successor. One search field drives find-and-create over a folder of
 plain-text notes. Rust, three-crate workspace, GPL-3.0.
 
 Status: the engine, the CLI, and the app shell are complete (roadmap
-Phases 1-11, tested and benchmarked; v0.4.0 shipped the render
+Phases 1-19, tested and benchmarked; v0.4.0 shipped the render
 boundary and export core, v0.5.0 the CLI arc and M1, v0.6.0 the app
 shell and the search-field state machine). v0.7.0 ships the editor
 arc (Phases 12-14), v0.8.0 ships preview and collections
-(Phases 15-16), v0.9.0 the typeset page (Phase 16A), and v0.10.0
-tags, bookmarks, and row editing (Phase 17). The contract lives in `spec.md`; the phase plan in `roadmap.md`. Read
+(Phases 15-16), v0.9.0 the typeset page (Phase 16A), v0.10.0
+tags, bookmarks, and row editing (Phase 17), and v0.11.0 links,
+page import, themes, and preferences (Phases 18-19). The contract lives in `spec.md`; the phase plan in `roadmap.md`. Read
 both before any code change.
 
 ## Layout
@@ -32,7 +33,9 @@ both before any code change.
   `assets/app.css` hold the colors, `present.rs` the list text.
   `field.rs` is the search-field state machine (GTK-free).
   `window.rs` owns the state; `window/notes.rs` holds the commands
-  that act on notes, `shelf.rs` and `tagline.rs` the widgets that ask
+  that act on notes, `window/routes.rs` what arrives from outside,
+  `window/settings.rs` the Preferences window over `prefs.rs`,
+  `route.rs` the link grammar and `import.rs` web pages, `shelf.rs` and `tagline.rs` the widgets that ask
   for them, `discard.rs` the Trash. The
   bundled Source Serif 4 is under `assets/fonts/` with its OFL text;
   the WOFF2 copies for the preview are the same files recompressed.
@@ -96,6 +99,17 @@ Every roadmap phase runs the same loop, in this order:
   workflow with action pins copied byte-for-byte from Quire's `ci.yml`
   (the same Rust + GTK4 stack; dependabot maintains them fleet-wide). The release workflow joins at
   the packaging phase, shaped like Docket's `release.yml`.
+
+## Settings
+
+A setting is a field of `Prefs`: add it there, to `read`, and to the
+`keys!` list, and give it a row in `window/settings.rs`. Write config
+only through `save_settings`, which merges with the file. Theme colors
+go through `Look`; nothing else picks a color.
+
+`data/screenshots/` is taken from the running app with a sample
+notebook, in dark, light, and an nvALT theme. Retake them when the
+window changes.
 
 ## Conventions
 

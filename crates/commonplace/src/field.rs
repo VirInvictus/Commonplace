@@ -98,6 +98,8 @@ pub struct FieldModel {
     typing: bool,
     /// The next view follows an explicit clear, which deselects.
     cleared: bool,
+    /// Typing never selects or completes a title (a preference).
+    plain: bool,
 }
 
 /// Direction for the arrow keys.
@@ -119,6 +121,11 @@ impl FieldModel {
             model.restore_pending = true;
         }
         model
+    }
+
+    /// Whether typing completes titles.
+    pub fn complete_titles(&mut self, on: bool) {
+        self.plain = !on;
     }
 
     pub fn text(&self) -> &str {
@@ -189,7 +196,10 @@ impl FieldModel {
         }
         let deleting = std::mem::take(&mut self.deleting);
         let typing = std::mem::take(&mut self.typing);
-        if let Some(position) = (typing && !deleting).then(|| self.completion()).flatten() {
+        if let Some(position) = (typing && !deleting && !self.plain)
+            .then(|| self.completion())
+            .flatten()
+        {
             let title = self.view[position].title.clone();
             if title != self.text {
                 let end = title.chars().count();
@@ -901,6 +911,23 @@ mod tests {
         assert_eq!(model.selected(), Some(2));
         model.on_text_changed("");
         assert_eq!(feed(&mut model), vec![Action::SelectRow(None)]);
+    }
+
+    #[test]
+    fn completion_can_be_turned_off() {
+        let mut model = FieldModel::new(None);
+        model.complete_titles(false);
+        model.on_text_changed("alph");
+        assert!(
+            !feed(&mut model)
+                .iter()
+                .any(|action| matches!(action, Action::SetText { .. }))
+        );
+        assert_eq!((model.text(), model.selected()), ("alph", None));
+        // Return then creates, as it says beside the field.
+        assert!(
+            matches!(&model.on_return()[..], [Action::CreateNote { title, .. }, ..] if title == "alph")
+        );
     }
 
     #[test]

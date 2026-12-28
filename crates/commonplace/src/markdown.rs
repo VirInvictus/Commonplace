@@ -3,6 +3,8 @@
 
 use std::ops::Range;
 
+use crate::prefs::BULLETS;
+
 pub const NOTE_LIMIT: usize = 300 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -269,7 +271,7 @@ pub fn wiki_at(text: &str, caret: usize) -> Option<&str> {
         .map(|link| &line[link.start..link.end])
 }
 
-pub fn cycle_marker(text: &str, selection: Range<usize>) -> Option<Edit> {
+pub fn cycle_marker(text: &str, selection: Range<usize>, first: &str) -> Option<Edit> {
     if !within_limit(text) {
         return None;
     }
@@ -282,14 +284,21 @@ pub fn cycle_marker(text: &str, selection: Range<usize>) -> Option<Edit> {
     let (end, next) = match item(line) {
         Some(item) => (
             item.content,
-            match item.marker {
-                "-" => "* ",
-                "*" => "+ ",
-                "+" => "1. ",
-                _ => "",
+            // Through the bullets from the preferred one, then a
+            // number, then none.
+            match BULLETS.iter().position(|bullet| *bullet == item.marker) {
+                Some(at) => {
+                    let next = BULLETS[(at + 1) % BULLETS.len()];
+                    if next == first {
+                        "1. ".to_owned()
+                    } else {
+                        format!("{next} ")
+                    }
+                }
+                None => String::new(),
             },
         ),
-        None => (outer, "- "),
+        None => (outer, format!("{first} ")),
     };
     let start = range.start + outer;
     let end = range.start + end;
@@ -302,7 +311,7 @@ pub fn cycle_marker(text: &str, selection: Range<usize>) -> Option<Edit> {
     };
     Some(Edit {
         replace: start..end,
-        text: next.into(),
+        text: next.clone(),
         select: translate(selection.start)..translate(selection.end),
     })
 }
@@ -376,7 +385,13 @@ pub fn renumber(text: &str, caret: usize) -> Option<Edit> {
     })
 }
 
-pub fn indent(text: &str, selection: Range<usize>, out: bool, force: bool) -> Option<Edit> {
+pub fn indent(
+    text: &str,
+    selection: Range<usize>,
+    out: bool,
+    force: bool,
+    step: &str,
+) -> Option<Edit> {
     let range = selected_lines(text, &selection);
     let block = &text[range.clone()];
     let structured = item(block.lines().next().unwrap_or_default()).is_some()
@@ -389,11 +404,11 @@ pub fn indent(text: &str, selection: Range<usize>, out: bool, force: bool) -> Op
             let amount = if line.starts_with('\t') {
                 1
             } else {
-                indentation(line).min(4)
+                indentation(line).min(step.len().max(2))
             };
             line[amount..].to_owned()
         } else {
-            format!("    {line}")
+            format!("{step}{line}")
         }
     }))
 }
@@ -749,6 +764,27 @@ mod tests {
         );
         let fenced = "```\n- [ ] inside\n```";
         assert!(task_at(fenced, 8, false).is_none());
+    }
+
+    #[test]
+    fn markers_and_steps_follow_the_settings() {
+        for (first, wanted) in [
+            ("-", ["- a", "* a", "+ a", "1. a", "a"]),
+            ("*", ["* a", "+ a", "- a", "1. a", "a"]),
+        ] {
+            let mut line = "a".to_owned();
+            for next in wanted {
+                let edit = cycle_marker(&line, 0..0, first).unwrap();
+                line = apply(&line, edit);
+                assert_eq!(line, next, "from {first}");
+            }
+        }
+        for step in ["    ", "  ", "\t"] {
+            let inside = apply("- a", indent("- a", 0..0, false, true, step).unwrap());
+            assert_eq!(inside, format!("{step}- a"));
+            let edit = indent(&inside, 0..0, true, true, step).unwrap();
+            assert_eq!(apply(&inside, edit), "- a");
+        }
     }
 
     #[test]
