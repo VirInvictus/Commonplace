@@ -6,6 +6,8 @@
 //! [`FieldModel::set_view`] after every refilter so Return/arrows/
 //! completion see the same rows the list shows.
 
+use commonplace_core::fold::fold;
+
 /// One row of the current filtered view: identity plus display data.
 /// The shell rebuilds these after each refilter.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,8 +23,8 @@ pub enum Action {
     /// it back through [`FieldModel::set_view`].
     Refilter,
     /// Replace the field's text; `select` positions a selected range
-    /// (the completion remainder, AC:1725-1741) or `None` to park the
-    /// caret at the end.
+    /// (the completion remainder, AC:1725-1741) in characters, or
+    /// `None` to park the caret at the end.
     SetText {
         text: String,
         select: Option<(usize, usize)>,
@@ -86,6 +88,14 @@ pub struct FieldModel {
     /// restored note (AC:2174-2190), then this clears so normal
     /// searching never re-selects an old note.
     restore_pending: bool,
+    /// The last edit shortened the query, so the next view must not
+    /// complete it again. Without this a completed title could never
+    /// be erased back to a shorter one.
+    deleting: bool,
+    /// The next view answers a new search rather than a refresh.
+    typing: bool,
+    /// The next view follows an explicit clear, which deselects.
+    cleared: bool,
 }
 
 /// Direction for the arrow keys.
@@ -113,6 +123,13 @@ impl FieldModel {
         &self.text
     }
 
+    /// The search in effect: what the user typed, without a
+    /// completion remainder. Filtering by the completed title would
+    /// narrow the list on the next watcher refresh.
+    pub fn query(&self) -> &str {
+        &self.typed_text
+    }
+
     pub fn selected(&self) -> Option<usize> {
         self.selected
     }
@@ -132,33 +149,52 @@ impl FieldModel {
             .map(|row| row.path.clone());
         self.view = view;
         let mut actions = Vec::new();
-        if self.text.is_empty() {
-            // The empty query deselects and clears (invariant 2).
-            if self.selected.is_some() {
-                self.selected = None;
-                actions.push(Action::SelectRow(None));
+        let restored = std::mem::take(&mut self.restore_pending)
+            .then(|| self.current.clone())
+            .flatten()
+            .and_then(|current| self.view.iter().position(|row| row.path == current));
+        if let Some(position) = restored {
+            // Launch restore: the saved note keeps its selection on
+            // the first view, with or without a saved search.
+            self.selected = Some(position);
+            actions.push(Action::SelectRow(Some(position)));
+            return actions;
+        }
+        if self.typed_text.is_empty() {
+            // The empty query filters nothing. A note the user picked
+            // stays open while the list refreshes around it.
+            let kept = previous_path
+                .and_then(|path| self.view.iter().position(|row| row.path == path))
+                .filter(|_| !self.cleared);
+            if self.selected != kept {
+                actions.push(Action::SelectRow(kept));
+            }
+            self.selected = kept;
+            self.cleared = false;
+            return actions;
+        }
+        if let Some(position) = previous_path
+            .as_ref()
+            .filter(|_| !self.typing)
+            .and_then(|path| self.view.iter().position(|row| row.path == *path))
+        {
+            // A refresh, not a search: the selected note stays put.
+            if self.selected != Some(position) {
+                self.selected = Some(position);
+                actions.push(Action::SelectRow(Some(position)));
             }
             return actions;
         }
-        // The completion: the first row whose folded title starts with
-        // the typed text (fold here is lowercase-only prefix logic on
-        // already-folded store data; the engine's view arrives folded
-        // for matching, but titles are display case, so compare
-        // case-insensitively without folding diacritics: the
-        // completion is a typing aid, not a search semantic).
-        let typed = self.typed_text.to_lowercase();
-        let candidate = self
-            .view
-            .iter()
-            .position(|row| row.title.to_lowercase().starts_with(&typed) && !typed.is_empty());
-        if let Some(position) = candidate {
+        let deleting = std::mem::take(&mut self.deleting);
+        let typing = std::mem::take(&mut self.typing);
+        if let Some(position) = (typing && !deleting).then(|| self.completion()).flatten() {
             let title = self.view[position].title.clone();
             if title != self.text {
-                let remainder = title.len();
+                let end = title.chars().count();
                 self.text = title;
                 actions.push(Action::SetText {
                     text: self.text.clone(),
-                    select: Some((typed_text_len(&self.typed_text, &self.text), remainder)),
+                    select: Some((self.typed_text.chars().count(), end)),
                 });
             }
             if self.selected != Some(position)
@@ -167,21 +203,29 @@ impl FieldModel {
                 self.selected = Some(position);
                 actions.push(Action::SelectRow(Some(position)));
             }
-        } else if self.restore_pending {
-            // Launch restore: the saved note keeps its selection on
-            // the first view, whatever the completion did.
-            self.restore_pending = false;
-            if let Some(current) = self.current.clone()
-                && let Some(position) = self.view.iter().position(|row| row.path == current)
-            {
-                self.selected = Some(position);
-                actions.push(Action::SelectRow(Some(position)));
-            }
+            self.current = Some(self.view[position].path.clone());
         } else if self.selected.is_some() {
             self.selected = None;
             actions.push(Action::SelectRow(None));
         }
         actions
+    }
+
+    /// The row to complete to: the first title the typed text begins,
+    /// unless a visible title is itself the start of that one. The
+    /// shortest such parent wins (NC:1460-1491).
+    fn completion(&self) -> Option<usize> {
+        let typed = fold(&self.typed_text);
+        if typed.trim().is_empty() {
+            return None;
+        }
+        let titles: Vec<String> = self.view.iter().map(|row| fold(&row.title)).collect();
+        let first = titles.iter().position(|title| title.starts_with(&typed))?;
+        (0..titles.len())
+            .filter(|&index| {
+                titles[index].starts_with(&typed) && titles[first].starts_with(&titles[index])
+            })
+            .min_by_key(|&index| titles[index].len())
     }
 
     /// The user typed into the field (the full new text). Refilter;
@@ -195,7 +239,10 @@ impl FieldModel {
         // [`FieldModel::route_search`].
         self.snapback_string = None;
         self.followed_links.clear();
-        self.route_search(text)
+        let deleting = self.typed_text.starts_with(text);
+        let actions = self.route_search(text);
+        self.deleting = deleting;
+        actions
     }
 
     /// A route-driven search (`searchForString:`, the Phase 18 scheme
@@ -204,10 +251,14 @@ impl FieldModel {
     pub fn route_search(&mut self, text: &str) -> Vec<Action> {
         self.text = text.to_owned();
         self.typed_text = text.to_owned();
+        self.restore_pending = false;
+        self.deleting = false;
+        self.typing = true;
+        self.cleared = text.is_empty();
         vec![
             Action::Refilter,
             Action::SaveRestore {
-                query: self.text.clone(),
+                query: self.typed_text.clone(),
                 path: self.current.clone(),
             },
         ]
@@ -224,7 +275,7 @@ impl FieldModel {
                     Action::EditNote { path },
                     Action::Focus(Focus::Editor),
                     Action::SaveRestore {
-                        query: self.text.clone(),
+                        query: self.typed_text.clone(),
                         path: self.current.clone(),
                     },
                 ]
@@ -245,6 +296,8 @@ impl FieldModel {
         self.text.clear();
         self.typed_text.clear();
         self.selected = None;
+        self.current = None;
+        self.cleared = true;
         vec![
             Action::SetText {
                 text: String::new(),
@@ -303,7 +356,7 @@ impl FieldModel {
             Action::SelectRow(Some(target)),
             Action::KeepFieldSelected,
             Action::SaveRestore {
-                query: self.text.clone(),
+                query: self.typed_text.clone(),
                 path: self.current.clone(),
             },
         ]
@@ -324,7 +377,7 @@ impl FieldModel {
             Action::SelectRow(Some(target)),
             Action::KeepFieldSelected,
             Action::SaveRestore {
-                query: self.text.clone(),
+                query: self.typed_text.clone(),
                 path: self.current.clone(),
             },
         ]
@@ -340,6 +393,7 @@ impl FieldModel {
         if !matched && !self.view.is_empty() {
             // Re-run the search: the completion machinery runs in
             // set_view on the shell's next feed.
+            self.typing = true;
             return vec![Action::Refilter];
         }
         vec![Action::Focus(Focus::Editor)]
@@ -351,6 +405,7 @@ impl FieldModel {
     pub fn on_delete_to_start(&mut self) -> Vec<Action> {
         self.text.clear();
         self.typed_text.clear();
+        self.cleared = true;
         vec![
             Action::SetText {
                 text: String::new(),
@@ -378,7 +433,7 @@ impl FieldModel {
             self.current = None;
         }
         actions.push(Action::SaveRestore {
-            query: self.text.clone(),
+            query: self.typed_text.clone(),
             path: self.current.clone(),
         });
         actions
@@ -452,33 +507,6 @@ impl FieldModel {
     pub fn has_followed_links(&self) -> bool {
         !self.followed_links.is_empty()
     }
-
-    /// Test-only debug view of the link stack.
-    #[doc(hidden)]
-    pub fn followed_links_debug(&self) -> &[(String, Option<String>)] {
-        #[allow(clippy::trait_duplication_in_bounds)]
-        unsafe {
-            std::mem::transmute::<&[Snapback], &[(String, Option<String>)]>(&self.followed_links)
-        }
-    }
-}
-
-/// The completion remainder starts after the typed text; compare in
-/// the same case-insensitive way the candidate search did.
-fn typed_text_len(typed: &str, title: &str) -> usize {
-    let typed_lower = typed.to_lowercase();
-    let title_lower = title.to_lowercase();
-    let mut typed_chars = typed_lower.chars();
-    let mut consumed = 0usize;
-    for (position, title_char) in title_lower.char_indices() {
-        match typed_chars.next() {
-            Some(typed_char) if typed_char == title_char => {
-                consumed = position + title_char.len_utf8()
-            }
-            _ => break,
-        }
-    }
-    consumed
 }
 
 #[cfg(test)]
@@ -765,5 +793,72 @@ mod tests {
                 .iter()
                 .any(|a| matches!(a, Action::EditNote { path } if path.contains("Alpha")))
         );
+    }
+
+    #[test]
+    fn launch_restore_without_a_search_reopens_the_note() {
+        let mut model = FieldModel::new(Some((String::new(), Some("/notes/Beta.md".into()))));
+        assert_eq!(feed(&mut model), vec![Action::SelectRow(Some(2))]);
+        // Watcher refreshes leave the open note alone; clearing the
+        // field lets it go.
+        assert!(feed(&mut model).is_empty());
+        assert_eq!(model.selected(), Some(2));
+        model.on_text_changed("");
+        assert_eq!(feed(&mut model), vec![Action::SelectRow(None)]);
+    }
+
+    #[test]
+    fn deleting_never_completes_again() {
+        let mut model = FieldModel::new(None);
+        model.on_text_changed("alph");
+        feed(&mut model);
+        assert_eq!(model.text(), "Alpha Note");
+        // Backspace removes the selected remainder, then a character.
+        for typed in ["alph", "alp"] {
+            model.on_text_changed(typed);
+            let actions = feed(&mut model);
+            assert_eq!(model.text(), typed);
+            assert!(!actions.iter().any(|a| matches!(a, Action::SetText { .. })));
+        }
+        assert_eq!(model.selected(), None);
+        assert!(matches!(
+            &model.on_return()[0],
+            Action::CreateNote { title } if title == "alp"
+        ));
+        model.on_text_changed("alph");
+        feed(&mut model);
+        assert_eq!(model.text(), "Alpha Note", "typing on completes again");
+    }
+
+    #[test]
+    fn a_refresh_keeps_the_search_and_the_selection() {
+        let mut model = FieldModel::new(None);
+        model.on_text_changed("alph");
+        feed(&mut model);
+        assert_eq!(model.query(), "alph", "the remainder is not searched for");
+        model.on_external_selection(Some(1));
+        let mut moved = view();
+        moved.swap(0, 1);
+        assert_eq!(model.set_view(moved), vec![Action::SelectRow(Some(0))]);
+        assert_eq!(model.view()[0].title, "Alphabet");
+    }
+
+    #[test]
+    fn completion_counts_characters_and_prefers_the_shortest_parent() {
+        let rows = ["Été à Paris, encore", "Été à Paris"].map(|title| Row {
+            path: format!("/{title}.md"),
+            title: title.into(),
+        });
+        let mut model = FieldModel::new(None);
+        model.on_text_changed("ete");
+        let actions = model.set_view(rows.to_vec());
+        assert_eq!(
+            actions[0],
+            Action::SetText {
+                text: "Été à Paris".into(),
+                select: Some((3, 11)),
+            }
+        );
+        assert_eq!(model.selected(), Some(1));
     }
 }

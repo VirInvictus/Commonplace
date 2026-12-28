@@ -10,9 +10,11 @@ use std::path::PathBuf;
 use gtk4::Application;
 use gtk4::prelude::*;
 
+use commonplace_app::fonts;
 use commonplace_app::window::{self, app_id};
 
 fn main() {
+    fonts::install();
     // GTK initializes before the styling layer touches settings APIs
     // (Application::run would init it, but only after this point).
     gtk4::init().expect("gtk init");

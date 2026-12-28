@@ -2,6 +2,35 @@
 
 Newest first.
 
+## v0.9.0 (2026-12-27): Give notes a typeset page and fix dark mode
+
+- Set notes in Source Serif 4 on a centered column. The first line is
+  a title, heading marks hang in the margin, wrapped list items align
+  with their text, and Markdown marks step back. The face ships with
+  the app and nothing is installed.
+- Set the preview in the same face, colors, and width. Titles and
+  metadata tags are set as such instead of running into the text,
+  `==marks==` render, and saved HTML carries its fonts.
+- Rebuild the window around the field, with folders at the left and
+  everything else in one menu. Return's effect shows beside the
+  field, the list has a count, and Ctrl+? lists the shortcuts.
+- Show clean titles, short dates, and excerpts that move to what a
+  search found. Found words are marked in the list and on the page.
+- Fix the white editor in dark mode. The page now follows the desktop
+  between light and dark while it runs.
+- Reopen the last note at launch even when no search was saved.
+- Let Backspace erase a completed title. It used to complete again
+  after every deletion, so a shorter title could not be created.
+- Keep the typed search when notes change on disk. The list used to
+  narrow to the completed title.
+- Create a note when a title has an unfinished parenthesis, instead of
+  opening whichever note was selected before.
+- Show failures to create a note, read the folder, or watch it in the
+  window. They only reached the terminal before.
+- Keep typing quick in large folders. Searches resume between
+  keystrokes, unchanged rows stay in place, and rescanning a folder no
+  longer slows with the square of its size.
+
 ## v0.8.0 (2026-12-27): Preview Markdown and switch note collections
 
 - Render live Markdown beside the editor, with offline math, diagrams,

@@ -259,6 +259,11 @@ impl FilterState {
         Ok(self.visible())
     }
 
+    /// The order the next [`Self::update`] sorts by.
+    pub fn set_sort(&mut self, sort: SortOptions) {
+        self.sort = sort;
+    }
+
     /// Re-sort the current candidate set for a column change, without
     /// refiltering (upstream's `sortAndRedisplayNotes`).
     pub fn resort(&mut self, notes: &[Note], sort: SortOptions) {

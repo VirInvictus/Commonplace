@@ -590,6 +590,25 @@ Shipped in v0.8.0 (2026-12-27).
 - [x] Config round-trip, path isolation, and legacy flat scan verified.
       Spec, README, and patchnotes updated.
 
+## Phase 16A: App: the typeset page
+
+Added 2026-12-27: the app should be design and typography forward.
+The contract is spec "The page". Research: contract §1J (the field),
+delta §6 (highlighting and the search-highlight contract).
+
+- [x] one bar: folder, field, preview, menu; the field survives
+  fullscreen and owns the keyboard at launch
+- [x] list rows with clean titles, short dates, and excerpts that
+  follow the search
+- [x] the editor page: bundled face, centered measure, hanging marks
+- [x] the preview on the same face, palette, and measure, with titles
+  and metadata tags set
+- [x] light and dark follow the desktop, contrast tested
+- [x] bugs found on the way fixed (patchnotes v0.9.0)
+- [x] docs carried: spec "The page", README, patchnotes entry
+
+---
+
 ## Phase 17: App: tags UI, bookmarks, row editing
 
 Ports [ALT]: label/tag sidebar (`LabelsListController` map §1.6),
@@ -815,7 +834,7 @@ slipped. Each is a full five-surface pass (README, AGENTS.md, spec,
 patchnotes, roadmap) plus a `doc-drift-auditor` dispatch, and any
 drift it finds is fixed in the same session.
 
-- [ ] **M1, fires at the end of Phase 9** (engine + CLI arc
+- [x] **M1, fires at the end of Phase 9** (engine + CLI arc
       complete): all five surfaces re-read against the shipped
       engine and CLI verbs; spec §5 phase references re-checked;
       README's CLI usage section verified against the real verbs and
@@ -839,7 +858,8 @@ it, and a release cuts when its arc is green, never by calendar.
 Patch level (0.x.y) is reserved for within-arc fixes; the flag and
 verb surface turns additive at 1.0 (spec §7). The milestone passes
 ride the release that completes their arc: M1 ships with v0.5.0, M2
-with v0.9.0, M3 is v1.0.0 itself.
+with v0.11.0, M3 is v1.0.0 itself. On 2026-12-27 Brandon split the
+last three batches into five and added the design pass that leads them.
 
 | Version | Phases | The story |
 |---|---|---|
@@ -851,9 +871,11 @@ with v0.9.0, M3 is v1.0.0 itself.
 | v0.6.0 | 10-11 | the app rises: GTK4 window, live list over a watched folder, and the search-field state machine, the phase the project exists for (shipped 2026-11-20) |
 | v0.7.0 | 12-14 | Editable pane, guarded autosave, and Markdown editing shortcuts (shipped 2026-12-27) |
 | v0.8.0 | 15-16 | Live preview, offline rendering assets, and collections (shipped 2026-12-27) |
-| v0.9.0 | 17-19 | tags UI/bookmarks/row editing, the URL scheme, preferences + theming; **M2 fires here** |
-| v0.10.0 | 20-21 | hardening (sync-safety, perf gates into CI) + importers |
-| v0.11.0 | 22-23 | the encryption gate answered (recommendation: defer past 1.0) + packaging (desktop, metainfo, Flatpak, `release.yml`) |
+| v0.9.0 | 16A | the typeset page: a design pass over the window, list, editor, and preview, with the bugs it uncovered (shipped 2026-12-27) |
+| v0.10.0 | 17 | tags UI, bookmarks, row editing, backlinks before a rename |
+| v0.11.0 | 18-19 | the URL scheme, preferences + theming; **M2 fires here** |
+| v0.12.0 | 20-21 | hardening (sync-safety, perf gates into CI) + importers |
+| v0.13.0 | 22-23 | the encryption gate answered (defer past 1.0) + packaging (desktop, metainfo, Flatpak, `release.yml`) |
 | v1.0.0 | 24 | the parity audit and the contract-is-the-promise release; **M3** |
 
 Two flow facts already settled by the engine arc: tags and GitHub
@@ -880,7 +902,7 @@ cut, verbatim tag messages).
 | File watching: notify 8.x + debouncer-full in app crate, reconcile keys on path + re-stat | 10 | decided (2026-11-20, crates §2: notify 8.2.2, not the 9.0 rc; debouncer-full 0.7 merges Create+Rename atomic saves; v8's single pending From can mispair interleaved renames and the Phase 4 reconcile absorbs that, reconcile stays the truth) |
 | vir-gtk dependency shape: git dep on main, Cargo.lock pins the revision | 10 | decided (2026-11-20: vir-gtk is unpublished, its README pins this consumption model itself: "consumers track main while their Cargo.lock pins the exact revision"; upgrades are explicit cargo update -p vir-gtk events) |
 | Autosave: on, debounced 350 ms | 12 | Shipped in v0.7.0. Save against the editor snapshot and keep a draft when the file changes externally. |
-| Highlighting: sourceview engine + Quire-style guarded passes, cap enforced before pass | 13 | decided (roadmap, house evidence) |
+| Highlighting: sourceview engine + Quire-style guarded passes, cap enforced before pass | 13 | Replaced in v0.9.0 by our own scanner and tags, because the page needs hanging marks and headings the language engine cannot express. The cap stays. |
 | Paragraph-move: bind Ctrl-Cmd (ALT) AND Ctrl-Opt (ULTRA alias); headings: nvUltra's ungated Opt-Cmd-]/[ | 14 | decided (contract §4C) |
 | Keyboard translation: mac ⌘→Ctrl, ⌥→Alt, ⌃⌘X→Ctrl+Alt+X; collision pass (preview → Ctrl+Alt+P; paragraph-move convergence; line-shift unbound) | 14 | Shipped for editor commands in v0.7.0. Preview binding reserved for Phase 15. |
 | Text-index units: `char`s in-engine (caps and slices in chars, not bytes or UTF-16 units); bytes only at disk/comrak boundaries | 1 | decided (Phase 1 confirms: the title cap and its space window count chars, `note::NoteTitle`) |
@@ -892,13 +914,14 @@ cut, verbatim tag messages).
 | GlobalPrefs fan-out: typed setting-key subscriptions with excludingSender echo suppression | 19 | decided (crosswalk §7, upstream behavior) |
 | Preview updates | 15 | v0.8.0 keeps the WebKit page loaded and replaces its content with source-anchor restoration. |
 | Preview math: KaTeX or MathJax | 15 | v0.8.0 bundles KaTeX and its fonts for offline use. |
-| Cmd-[0-9] namespace: bookmarks [ALT]; saved searches take Shift-Cmd-[0-9] [CP] | 17 | recommendation (contract §4B), confirm at phase |
-| Cmd-click create dedup: bind-or-refuse (upstream duplicates) | 18 | recommendation (contract §3B), confirm at phase |
-| HTML→Markdown: dom_smoothie + htmd (app crate side) | 21 | recommendation (crates §5), confirm at phase |
-| Encryption | 22 | recommendation: defer past 1.0 (age + keyring named if reopened) |
+| Cmd-[0-9] namespace: bookmarks [ALT]; saved searches take Shift-Cmd-[0-9] [CP] | 17 | decided 2026-12-27 with Brandon: Ctrl+1 to 9 opens bookmarks, Ctrl+Shift+0 to 9 runs saved searches |
+| Cmd-click create dedup: bind-or-refuse (upstream duplicates) | 18 | decided 2026-12-27 with Brandon: a link opens the note that exists and creates only when there is none |
+| HTML→Markdown: dom_smoothie + htmd (app crate side) | 21 | decided 2026-12-27 with Brandon: `dom_smoothie` 0.20 + `htmd` 0.8, with `serde_json` for the Simplenote archive |
+| Encryption | 22 | decided 2026-12-27 with Brandon: deferred past 1.0 (age + keyring named if reopened) |
 | Config parsing: hand-written TOML subset in core, no serde | 8 | decided (crosswalk §11, dependency-free contract) |
-| Global activation hotkey: XDG GlobalShortcuts portal vs drop | 19 | open risk (crosswalk §2: Carbon PTHotKeys, no house precedent) |
-| Faux bold/italic (NSStrokeWidth/NSObliqueness): synthesized Pango tag vs drop to CSS class | 13 | open (crosswalk §8) |
+| Global activation hotkey: XDG GlobalShortcuts portal vs drop | 19 | decided 2026-12-27 with Brandon: dropped; the desktop binds a key to the launcher and the running window comes forward |
+| Faux bold/italic (NSStrokeWidth/NSObliqueness): synthesized Pango tag vs drop to CSS class | 13 | decided in v0.9.0: neither; the bundled face has real bold and italic |
+| Page typeface | 16A | decided 2026-12-27 with Brandon: Source Serif 4 (SIL OFL), bundled, for the page, the preview, and note titles |
 | Editor cursor: per-widget gdk::Cursor swap (upstream monkey-patches the process-wide I-beam) | 19 | decided (crosswalk §12) |
 | CLI exit taxonomy reading: 0 success incl. empty reports; 1 trouble (runtime failures + failed resolutions where a target was required); 2 usage. Data rows are not findings (the house "findings" leg is for verdict verbs; the pinned surface has none, so `list` on a full folder exits 0) | 8 | decided (2026-11-20, spec §6) |
 | `--sort` sets ascending intent (the upstream reversed default applies only to the unnamed column); `--reverse` flips either | 8 | decided (2026-11-20) |

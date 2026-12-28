@@ -4,12 +4,15 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::Path;
 
+use commonplace_core::fold::fold;
 use commonplace_core::links::{LinkTarget, LinkTargets, transclusions};
+use commonplace_core::metadata::parse_metadata;
 use commonplace_core::note::Note;
 use commonplace_core::render::NoteTransclusions;
 use comrak::{Options, markdown_to_html};
 
 use crate::markdown;
+use crate::present::metadata_end;
 
 pub const SMALL_PAUSE_MS: u64 = 50;
 pub const LARGE_PAUSE_MS: u64 = 600;
@@ -92,11 +95,21 @@ pub fn render(
     folder: &Path,
     full: bool,
 ) -> Rendered {
-    let clipped = if full {
+    let mut clipped = if full {
         0..body.len()
     } else {
         slice(body, caret)
     };
+    let omitted = clipped.start > 0;
+    let mut opening = String::new();
+    let mut title_line = None;
+    if !omitted {
+        let head = opening_of(body, title);
+        clipped.start = head.start;
+        clipped.end = clipped.end.max(head.start);
+        title_line = head.title_line;
+        opening = head.markup;
+    }
     let first_line = body[..clipped.start]
         .bytes()
         .filter(|&byte| byte == b'\n')
@@ -106,7 +119,10 @@ pub fn render(
     let mut source_lines = Vec::new();
     let mut expanded = String::new();
     for (index, line) in body[clipped.clone()].split_inclusive('\n').enumerate() {
-        let embedded = resolver.expand_body(line, Some(title));
+        let mut embedded = resolver.expand_body(line, Some(title));
+        if title_line == Some(index) {
+            embedded.insert_str(0, "# ");
+        }
         let rendered_lines = embedded.bytes().filter(|&byte| byte == b'\n').count()
             + usize::from(!embedded.ends_with('\n'));
         source_lines.extend(std::iter::repeat_n(first_line + index, rendered_lines));
@@ -119,6 +135,7 @@ pub fn render(
     options.extension.tasklist = true;
     options.extension.autolink = true;
     options.extension.footnotes = true;
+    options.extension.highlight = true;
     options.extension.math_dollars = true;
     options.render.sourcepos = true;
     let markdown = markdown_to_html(&expanded, &options);
@@ -148,7 +165,8 @@ pub fn render(
         )));
         markup.push_str("</aside>\n");
     }
-    if clipped.start > 0 {
+    markup.push_str(&opening);
+    if omitted {
         markup.push_str("<p class=\"omitted\">Earlier lines omitted</p>\n");
     }
     markup.push_str(&markdown);
@@ -159,6 +177,60 @@ pub fn render(
     Rendered {
         markup,
         source_lines,
+    }
+}
+
+struct Opening {
+    /// Where the text starts, past any metadata.
+    start: usize,
+    /// The line, counted from there, to set as the page title.
+    title_line: Option<usize>,
+    /// What stands above the text: a metadata title the text does not
+    /// repeat, and the metadata tags.
+    markup: String,
+}
+
+/// The first line of a note is its title, so the page sets it as one.
+fn opening_of(body: &str, title: &str) -> Opening {
+    let start = metadata_end(body);
+    let metadata = parse_metadata(&body[..start]).metadata;
+    let mut markup = String::new();
+    let mut lines = body[start..].lines().enumerate();
+    let first = lines.find(|(_, line)| !line.trim().is_empty());
+    let given = metadata
+        .title()
+        .map(str::trim)
+        .filter(|given| !given.is_empty());
+    let bare = first.map_or("", |(_, line)| line.trim_start_matches('#').trim());
+    let mut title_line = None;
+    if given.is_some_and(|given| fold(given) != fold(bare)) {
+        markup.push_str(&format!("<h1>{}</h1>\n", html_escape(title)));
+    } else if let Some((index, line)) = first {
+        let underlined = lines.next().is_some_and(|(_, next)| {
+            let next = next.trim();
+            !next.is_empty()
+                && (next.chars().all(|ch| ch == '=') || next.chars().all(|ch| ch == '-'))
+        });
+        let plain = !underlined
+            && markdown::item(line).is_none()
+            && markdown::fence(line).is_none()
+            && !line.starts_with([' ', '\t', '#', '>', '|', '!', '{', '<', '$']);
+        // "#tag" opens a title too: only "# " is a heading mark.
+        let tagged = line.starts_with('#') && !line.trim_start_matches('#').starts_with(' ');
+        title_line = (plain || tagged).then_some(index);
+    }
+    let tags = metadata.tags();
+    if !tags.is_empty() {
+        markup.push_str("<p class=\"tags\">");
+        for tag in tags {
+            markup.push_str(&format!("<span>#{}</span>", html_escape(&tag)));
+        }
+        markup.push_str("</p>\n");
+    }
+    Opening {
+        start,
+        title_line,
+        markup,
     }
 }
 
@@ -231,5 +303,29 @@ mod tests {
             html.markup
         );
         assert!(!html.markup.contains("untrusted text"));
+    }
+
+    #[test]
+    fn the_first_line_is_the_page_title() {
+        let show = |body: &str, title: &str| render(body, 0, title, &[], Path::new(""), false);
+        let page = show("Été\nnext line\n", "Été");
+        assert!(page.markup.contains(">Été</h1>") && page.markup.contains("next line</p>"));
+        assert_eq!(page.source_lines, [1, 2]);
+        let page = show("Title: Given\nTags: a, b<c\n\nBody\n", "Given");
+        assert!(page.markup.starts_with("<h1>Given</h1>"), "{}", page.markup);
+        assert!(page.markup.contains("<span>#a</span><span>#b&lt;c</span>"));
+        assert!(page.markup.contains("Body</p>") && !page.markup.contains("Tags:"));
+        assert_eq!(page.source_lines, [4]);
+        for body in [
+            "- item\n",
+            "> quote\n",
+            "```\ncode\n```\n",
+            "Set\n===\n",
+            "# One\n",
+        ] {
+            let page = show(body, "");
+            assert!(page.markup.matches("<h1").count() <= 1, "{body:?}");
+            assert!(!page.markup.contains("# "), "{body:?}: {}", page.markup);
+        }
     }
 }

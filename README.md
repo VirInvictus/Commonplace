@@ -25,19 +25,23 @@ app runs: the two-pane shell, the live list over a watched folder,
 and the one-field search machine (Phases 10-11, v0.6.0). The GTK
 editor has autosave, per-note undo, and Markdown shortcuts
 (Phases 12-14, v0.7.0). Live Markdown preview and collections shipped
-in v0.8.0. Tags UI, deep links, and preferences are ahead.
+in v0.8.0, and v0.9.0 gave notes a typeset page. Tags UI, deep links,
+and preferences are ahead.
 
 ## What it does
 
 - One search field that finds notes as you type and creates them when
-  nothing matches: the NV model, exactly (engine and CLI today; the
-  field itself ships with the app phases).
+  nothing matches: the NV model, exactly.
+- A page worth reading. Notes are set in Source Serif 4 on a centered
+  column, with heading marks in the margin and wrapped list items
+  aligned. Markdown stays visible and steps back. Light and dark
+  follow the desktop.
 - Notes are plain files (`.txt`, `.md`) in a folder you own. The index
   is derived and rebuildable; delete it and nothing is lost.
 - A CLI (`commonplace-cli`) with a machine surface, because the engine
   is GUI-free and testable headless.
-- A GTK4 app (plain GTK4, no libadwaita) in the house Kanagawa Dragon
-  style, keyboard-first like the original. The editor writes directly
+- A GTK4 app (plain GTK4, no libadwaita) in the Kanagawa palettes,
+  keyboard-first like the original. The editor writes directly
   to plain-text notes.
 - Preview and export for Markdown/MultiMarkdown, in the nvALT/nvUltra
   tradition. The desktop preview supports offline math, diagrams,
@@ -69,7 +73,18 @@ cargo test --workspace
 The engine crate is dependency-free and tests headless; the CLI crate
 carries exactly one dependency (comrak, the Markdown renderer); the
 app crate needs GTK 4, GtkSourceView 5, and WebKitGTK 6.0 development
-libraries. Preview scripts and fonts ship with the app.
+libraries. Preview scripts and all page fonts ship with the app.
+
+## Finding
+
+Type in the field. Matching words are marked in the list and on the
+page, and the excerpt under each title moves to the match. When your
+text begins a title, the rest of the title fills in. The note beside
+the field shows what Return will do: edit the match or create a note.
+Up and Down move through the list, and Escape starts over.
+
+The count and sort order sit above the list. Dates start with the
+newest and titles with A. Ctrl+? lists the keyboard shortcuts.
 
 ## Editing
 
@@ -91,18 +106,19 @@ editor when the note is clean.
 ## Preview and collections
 
 Ctrl+Alt+P toggles the live preview. Double-click a rendered block to
-scroll to its source. **Save HTML** exports the whole note, including
-from the sliced preview of a large note. Ambiguous transclusions stay
+scroll to its source. **Save as HTML** in the menu exports the whole note, including
+from the sliced preview of a large note, with its fonts inside the
+file. Ambiguous transclusions stay
 literal and list their candidate paths.
 
-Use **Theme** to import a CSS file, a CSS URL, or an HTML template.
+Use **Preview theme** in the menu to import a CSS file, a CSS URL, or an HTML template.
 Themes live under `$XDG_DATA_HOME/commonplace/preview-themes` (by
 default `~/.local/share/commonplace/preview-themes`). CSS can target
 `#wrapper`. A template inserts the note at `{%content%}` and can use
 `{%title%}` and `{%style%}`.
 
-Use **Add folder** to add a collection, then switch between folders in
-the selector. **Collection settings** chooses allowed extensions and
+The menu at the left of the bar switches between folders. **Add a
+folder** adds a collection and **Folder settings** chooses allowed extensions and
 the default for new notes. Enter a title such as `Research/Entry` to
 create `Entry` in the `Research` subfolder. Each collection searches
 its own folder. The CLI continues to use `notes_dir` or its per-call
@@ -176,6 +192,9 @@ Use the [issue tracker](https://github.com/VirInvictus/Commonplace/issues) for r
 The [Commonplace entry](https://virinvictus.github.io/codex/commonplace/) in the Vir Invictus software catalogue.
 
 ## License
+
+The bundled Source Serif 4 is Adobe's, under the
+[SIL Open Font License](crates/commonplace/assets/fonts/SourceSerif4-LICENSE.md).
 
 GPL-3.0. See `LICENSE`. The choice is forced by the upstream trees the
 port consults: `scrod/nv` master is GPLv3 (relicensed 2011), and the

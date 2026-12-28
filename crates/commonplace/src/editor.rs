@@ -1,8 +1,8 @@
 //! A GtkSourceBuffer per visited note keeps undo and selection with
 //! the note. The window owns the save timer and reconciles the store.
 
-use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -11,13 +11,14 @@ use std::time::Duration;
 use gtk4::gdk::{Key, ModifierType};
 use gtk4::glib::{self, Propagation};
 use gtk4::prelude::*;
-use sourceview5::prelude::*;
 
 use commonplace_core::config::Config;
 use commonplace_core::note::Note;
 use commonplace_core::store::Store;
 
-use crate::markdown::{self, Edit, SpanKind};
+use crate::markdown::{self, Edit};
+use crate::page::Page;
+use crate::theme::PageColors;
 
 pub const AUTOSAVE_MS: u64 = 350;
 const POSITION_PREFIX: &str = "editor-position-";
@@ -61,8 +62,11 @@ struct Document {
 pub struct Editor {
     pub view: sourceview5::View,
     pub pane: gtk4::Box,
-    pub external: gtk4::Button,
     pub recover: gtk4::Button,
+    pub page: Rc<Page>,
+    blank: gtk4::Box,
+    blank_title: gtk4::Label,
+    blank_text: gtk4::Label,
     status: gtk4::Label,
     word_count: gtk4::Label,
     scroll: gtk4::ScrolledWindow,
@@ -73,46 +77,74 @@ pub struct Editor {
 }
 
 impl Editor {
-    pub fn new() -> Self {
-        let scratch = source_buffer("");
-        let view = sourceview5::View::with_buffer(&scratch);
+    pub fn new(colors: &PageColors) -> Self {
+        let view = sourceview5::View::new();
         view.set_wrap_mode(gtk4::WrapMode::WordChar);
-        view.set_left_margin(10);
-        view.set_right_margin(10);
-        view.set_top_margin(8);
-        view.set_bottom_margin(8);
-        view.set_monospace(true);
+        view.set_top_margin(34);
+        view.set_bottom_margin(140);
+        view.set_pixels_below_lines(5);
+        view.set_pixels_inside_wrap(5);
+        view.add_css_class("cp-page");
+        let page = Rc::new(Page::new(view.create_pango_context(), colors));
+        let scratch = page.buffer("");
+        view.set_buffer(Some(&scratch));
         let scroll = gtk4::ScrolledWindow::builder()
             .child(&view)
             .vexpand(true)
+            .hexpand(true)
             .build();
-        let pane = gtk4::Box::new(gtk4::Orientation::Vertical, 5);
-        let toolbar = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-        let external = gtk4::Button::with_label("Open in external editor");
-        external.set_sensitive(false);
+        fit_measure(&scroll, &view, &page);
+
+        let blank_title = gtk4::Label::new(None);
+        blank_title.add_css_class("cp-blank-title");
+        blank_title.set_wrap(true);
+        blank_title.set_max_width_chars(34);
+        blank_title.set_justify(gtk4::Justification::Center);
+        let blank_text = gtk4::Label::new(None);
+        blank_text.add_css_class("cp-blank-text");
+        blank_text.set_wrap(true);
+        blank_text.set_justify(gtk4::Justification::Center);
+        let blank = gtk4::Box::new(gtk4::Orientation::Vertical, 10);
+        blank.set_halign(gtk4::Align::Center);
+        blank.set_valign(gtk4::Align::Center);
+        blank.set_margin_start(24);
+        blank.set_margin_end(24);
+        blank.set_can_target(false);
+        blank.append(&blank_title);
+        blank.append(&blank_text);
+        let overlay = gtk4::Overlay::new();
+        overlay.set_child(Some(&scroll));
+        overlay.add_overlay(&blank);
+
+        let pane = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        let foot = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
+        foot.add_css_class("cp-foot");
+        pane.set_width_request(300);
         let recover = gtk4::Button::with_label("Save draft as a copy");
         recover.set_visible(false);
         let word_count = gtk4::Label::new(None);
-        word_count.add_css_class("dim-label");
         word_count.set_hexpand(true);
         word_count.set_xalign(1.0);
+        word_count.set_valign(gtk4::Align::End);
         let status = gtk4::Label::new(None);
         status.set_wrap(true);
         status.set_xalign(0.0);
         status.set_selectable(true);
         status.add_css_class("error");
         status.set_visible(false);
-        toolbar.append(&external);
-        toolbar.append(&recover);
-        toolbar.append(&word_count);
-        pane.append(&scroll);
-        pane.append(&toolbar);
-        pane.append(&status);
+        foot.append(&status);
+        foot.append(&recover);
+        foot.append(&word_count);
+        pane.append(&overlay);
+        pane.append(&foot);
         Self {
             view,
             pane,
-            external,
             recover,
+            page,
+            blank,
+            blank_title,
+            blank_text,
             status,
             word_count,
             scroll,
@@ -121,6 +153,18 @@ impl Editor {
             active: None,
             failed: None,
         }
+    }
+
+    /// What an empty page says. Shown only while nothing is open.
+    pub fn set_blank(&self, title: &str, text: &str) {
+        self.blank_title.set_text(title);
+        self.blank_text.set_text(text);
+        self.blank
+            .set_visible(self.active.is_none() && self.scratch.char_count() == 0);
+    }
+
+    pub fn has_note(&self) -> bool {
+        self.active.is_some()
     }
 
     pub fn scratch(&self) -> sourceview5::Buffer {
@@ -148,7 +192,6 @@ impl Editor {
             self.active = None;
             self.view.set_buffer(Some(&self.scratch));
             self.view.set_editable(may_create);
-            self.external.set_sensitive(false);
             self.word_count.set_text("");
             return None;
         };
@@ -165,7 +208,6 @@ impl Editor {
             }
             self.active = Some(note.path.clone());
             self.view.set_editable(true);
-            self.external.set_sensitive(true);
             self.update_word_count(&buffer);
             return None;
         }
@@ -175,7 +217,7 @@ impl Editor {
             || read_position(config, &note.path),
             |doc| (doc.buffer.cursor_position(), doc.scroll),
         );
-        let buffer = source_buffer(note.body.as_str());
+        let buffer = self.page.buffer(note.body.as_str());
         buffer.place_cursor(&buffer.iter_at_offset(caret.min(buffer.char_count())));
         let doc = Document {
             original: note.clone(),
@@ -186,7 +228,6 @@ impl Editor {
         self.documents.insert(note.path.clone(), doc);
         self.active = Some(note.path.clone());
         self.view.set_editable(true);
-        self.external.set_sensitive(true);
         self.update_word_count(&buffer);
         Some(buffer)
     }
@@ -234,8 +275,20 @@ impl Editor {
             }));
     }
 
-    pub fn toggle_word_count(&self) {
-        self.word_count.set_visible(!self.word_count.is_visible());
+    pub fn show_word_count(&self, shown: bool) {
+        // The label keeps its place so the page does not shift.
+        self.word_count.set_opacity(if shown { 1.0 } else { 0.0 });
+    }
+
+    /// Mark what a search found on the open page.
+    pub fn mark_found(&self, needles: &[String]) {
+        if let Some(document) = self
+            .active
+            .as_ref()
+            .and_then(|path| self.documents.get(path))
+        {
+            self.page.mark_found(&document.buffer, needles);
+        }
     }
 
     pub fn message(&self, message: &str) {
@@ -328,109 +381,37 @@ fn read_position(config: &Config, path: &Path) -> (i32, f64) {
         .unwrap_or_default()
 }
 
-fn source_buffer(text: &str) -> sourceview5::Buffer {
-    let buffer = sourceview5::Buffer::new(None::<&gtk4::TextTagTable>);
-    let language = sourceview5::LanguageManager::default().language("markdown");
-    buffer.set_language(language.as_ref());
-    buffer.set_highlight_matching_brackets(true);
-    buffer.set_text(text);
-    buffer.set_enable_undo(true);
-    buffer.set_modified(false);
-    buffer.create_tag(Some("cp-highlight"), &[("background", &"#6c5935")]);
-    buffer.create_tag(Some("cp-insert"), &[("foreground", &"#78997a")]);
-    buffer.create_tag(
-        Some("cp-delete"),
-        &[("foreground", &"#c4746e"), ("strikethrough", &true)],
-    );
-    buffer.create_tag(Some("cp-comment"), &[("foreground", &"#8a8a9e")]);
-    buffer.create_tag(Some("cp-replace"), &[("foreground", &"#7fb4ca")]);
-    buffer.create_tag(Some("cp-done"), &[("strikethrough", &true)]);
-    style(&buffer);
-    buffer
-}
-
-const TAGS: [&str; 6] = [
-    "cp-highlight",
-    "cp-insert",
-    "cp-delete",
-    "cp-comment",
-    "cp-replace",
-    "cp-done",
-];
-
 pub fn buffer_text(buffer: &impl IsA<gtk4::TextBuffer>) -> String {
     buffer
         .text(&buffer.start_iter(), &buffer.end_iter(), true)
         .to_string()
 }
 
-pub fn style(buffer: &sourceview5::Buffer) {
-    let highlight = buffer.char_count() as usize <= markdown::NOTE_LIMIT;
-    buffer.set_highlight_syntax(highlight);
-    if !highlight {
-        for name in TAGS {
-            buffer.remove_tag_by_name(name, &buffer.start_iter(), &buffer.end_iter());
-        }
-        return;
-    }
-    let text = buffer_text(buffer);
-    let offsets: Vec<_> = text
-        .char_indices()
-        .map(|(byte, _)| byte)
-        .chain([text.len()])
-        .collect();
-    let mut desired: [BTreeSet<(i32, i32)>; TAGS.len()] = Default::default();
-    for (range, kind) in markdown::spans(&text) {
-        let index = match kind {
-            SpanKind::Highlight => 0,
-            SpanKind::Insert => 1,
-            SpanKind::Delete => 2,
-            SpanKind::Comment => 3,
-            SpanKind::Replace => 4,
-            SpanKind::Done => 5,
-        };
-        let (Ok(start), Ok(end)) = (
-            offsets.binary_search(&range.start),
-            offsets.binary_search(&range.end),
-        ) else {
-            continue;
-        };
-        desired[index].insert((start as i32, end as i32));
-    }
-
-    // GtkTextBuffer moves existing tags with edits. Repaint only the
-    // changed spans, leaving untouched lines and their tags in place.
-    for (name, new) in TAGS.into_iter().zip(desired) {
-        let Some(tag) = buffer.tag_table().lookup(name) else {
-            continue;
-        };
-        let mut existing = BTreeSet::new();
-        let mut iter = buffer.start_iter();
-        while !iter.is_end() {
-            let start = iter.offset();
-            let tagged = iter.has_tag(&tag);
-            if !iter.forward_to_tag_toggle(Some(&tag)) {
-                iter = buffer.end_iter();
+/// Keep the text column centered at its measure as the pane resizes.
+fn fit_measure(scroll: &gtk4::ScrolledWindow, view: &sourceview5::View, page: &Rc<Page>) {
+    let pending = Rc::new(Cell::new(false));
+    let view = view.downgrade();
+    let page = Rc::downgrade(page);
+    scroll
+        .hadjustment()
+        .connect_page_size_notify(move |adjustment| {
+            // Margins cannot change inside the allocation that
+            // reported the width.
+            if pending.replace(true) {
+                return;
             }
-            if tagged {
-                existing.insert((start, iter.offset()));
-            }
-        }
-        for &(start, end) in existing.difference(&new) {
-            buffer.remove_tag(
-                &tag,
-                &buffer.iter_at_offset(start),
-                &buffer.iter_at_offset(end),
-            );
-        }
-        for &(start, end) in new.difference(&existing) {
-            buffer.apply_tag(
-                &tag,
-                &buffer.iter_at_offset(start),
-                &buffer.iter_at_offset(end),
-            );
-        }
-    }
+            let (view, page, pending) = (view.clone(), page.clone(), pending.clone());
+            let adjustment = adjustment.clone();
+            glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
+                pending.set(false);
+                if let (Some(view), Some(page)) = (view.upgrade(), page.upgrade()) {
+                    let margin = page.fit(adjustment.page_size() as i32);
+                    view.set_left_margin(margin);
+                    view.set_right_margin(margin);
+                }
+                glib::ControlFlow::Break
+            });
+        });
 }
 
 fn byte_offset(text: &str, offset: i32) -> usize {
@@ -727,7 +708,6 @@ fn run_editor(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
     use std::time::Instant;
 
     #[test]

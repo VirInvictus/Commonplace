@@ -44,11 +44,11 @@ fn selected_lines(text: &str, range: &Range<usize>) -> Range<usize> {
     line_at(text, range.start).start..line_at(text, last).end
 }
 
-fn indentation(line: &str) -> usize {
+pub(crate) fn indentation(line: &str) -> usize {
     line.len() - line.trim_start_matches([' ', '\t']).len()
 }
 
-fn quote_prefix(line: &str) -> usize {
+pub(crate) fn quote_prefix(line: &str) -> usize {
     let mut end = indentation(line);
     while line[end..].starts_with('>') {
         end += 1;
@@ -58,14 +58,14 @@ fn quote_prefix(line: &str) -> usize {
 }
 
 #[derive(Debug)]
-struct Item<'a> {
-    outer: usize,
-    marker: &'a str,
-    content: usize,
-    check: Option<usize>,
+pub(crate) struct Item<'a> {
+    pub outer: usize,
+    pub marker: &'a str,
+    pub content: usize,
+    pub check: Option<usize>,
 }
 
-fn item(line: &str) -> Option<Item<'_>> {
+pub(crate) fn item(line: &str) -> Option<Item<'_>> {
     let outer = quote_prefix(line);
     let rest = &line[outer..];
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
@@ -111,7 +111,7 @@ pub fn fence(line: &str) -> Option<(u8, usize, &str)> {
     (length >= 3).then(|| (byte, length, tail[length..].trim()))
 }
 
-fn track_fence(active: &mut Option<(u8, usize)>, line: &str) {
+pub(crate) fn track_fence(active: &mut Option<(u8, usize)>, line: &str) {
     if let Some((marker, length, rest)) = fence(line) {
         match *active {
             Some((opener, width)) if marker == opener && length >= width && rest.is_empty() => {
@@ -725,73 +725,6 @@ pub fn complete_reference(
     ))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SpanKind {
-    Highlight,
-    Insert,
-    Delete,
-    Comment,
-    Replace,
-    Done,
-}
-
-pub fn spans(text: &str) -> Vec<(Range<usize>, SpanKind)> {
-    if !within_limit(text) {
-        return Vec::new();
-    }
-    let mut spans = Vec::new();
-    let mut active = None;
-    let mut base = 0;
-    for line in text.split_inclusive('\n') {
-        if active.is_some() || fence(line).is_some() {
-            track_fence(&mut active, line);
-            base += line.len();
-            continue;
-        }
-        if let Some(item) = item(line)
-            && let Some(check) = item.check
-            && (line.as_bytes()[check + 1] != b' ' || line.trim_end().ends_with(" @done"))
-        {
-            spans.push((
-                base + check + 3..base + line.trim_end_matches(['\r', '\n']).len(),
-                SpanKind::Done,
-            ));
-        }
-        let mut tail = line;
-        while !tail.is_empty() {
-            if tail.starts_with('`') {
-                let ticks = tail.bytes().take_while(|&byte| byte == b'`').count();
-                let close = &tail[..ticks];
-                tail = tail[ticks..]
-                    .find(close)
-                    .map_or("", |end| &tail[ticks + end + ticks..]);
-                continue;
-            }
-            let pairs = [
-                ("{==", "==}", SpanKind::Highlight),
-                ("{++", "++}", SpanKind::Insert),
-                ("{--", "--}", SpanKind::Delete),
-                ("{>>", "<<}", SpanKind::Comment),
-                ("{~~", "~~}", SpanKind::Replace),
-                ("==", "==", SpanKind::Highlight),
-            ];
-            if let Some((open, close, kind, len)) = pairs.iter().find_map(|&(open, close, kind)| {
-                let inner = tail.strip_prefix(open)?;
-                let end = inner.find(close)?;
-                (end > 0).then_some((open, close, kind, open.len() + end))
-            }) {
-                let offset = base + line.len() - tail.len();
-                spans.push((offset + open.len()..offset + len, kind));
-                tail = &tail[len + close.len()..];
-            } else {
-                tail = &tail[tail.chars().next().map_or(0, char::len_utf8)..];
-            }
-        }
-        base += line.len();
-    }
-    spans
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -829,23 +762,6 @@ mod tests {
         assert_eq!(apply(ordered, edit), "8. α\n9. β\n10. γ");
         assert!(word_count(&"é".repeat(NOTE_LIMIT)).is_some());
         assert!(word_count(&"é".repeat(NOTE_LIMIT + 1)).is_none());
-    }
-
-    #[test]
-    fn highlighting_ignores_code_and_marks_completed_tasks() {
-        let text = "- [x] ==café== `==literal==`\n```\n{++plain++}\n```\n{--remove--}";
-        let marked: Vec<_> = spans(text)
-            .into_iter()
-            .map(|(range, kind)| (&text[range], kind))
-            .collect();
-        assert_eq!(
-            marked,
-            [
-                (" ==café== `==literal==`", SpanKind::Done),
-                ("café", SpanKind::Highlight),
-                ("remove", SpanKind::Delete)
-            ]
-        );
     }
 
     #[test]

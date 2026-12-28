@@ -7,9 +7,15 @@
 mod collections;
 mod editor;
 pub mod field;
+pub mod fonts;
+mod keys;
 pub mod lists;
 mod markdown;
+mod page;
+mod present;
 mod preview;
 mod preview_model;
+mod styles;
+mod theme;
 pub mod watch;
 pub mod window;

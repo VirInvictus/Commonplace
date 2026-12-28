@@ -418,3 +418,25 @@ fn reconcile_surfaces_new_arrivals_warnings() {
     );
     assert_eq!(report.added, vec![folder.path().join("legacy.md")]);
 }
+
+#[test]
+fn the_revision_follows_the_notes() {
+    let dir = TempFolder::new("revision");
+    fs::write(dir.path().join("a.md"), "Alpha\nbody").unwrap();
+    let mut store = load_folder(dir.path()).unwrap().store;
+    let loaded = store.revision();
+    let report = store.reconcile(dir.path()).unwrap();
+    assert_eq!((report, store.revision()), (Default::default(), loaded));
+    fs::write(dir.path().join("b.md"), "Beta\n").unwrap();
+    store.reconcile(dir.path()).unwrap();
+    let grown = store.revision();
+    assert_ne!(grown, loaded);
+    let path = store.notes()[0].path.clone();
+    store.save_note(&path, "Alpha\nchanged").unwrap();
+    assert_ne!(store.revision(), grown);
+    // A second store never shares a number with the first.
+    assert_ne!(
+        load_folder(dir.path()).unwrap().store.revision(),
+        store.revision()
+    );
+}

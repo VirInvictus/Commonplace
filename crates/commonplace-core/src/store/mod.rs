@@ -195,9 +195,22 @@ pub struct Store {
     /// operation creates, saves, renames, and deletes inside it.
     folder: PathBuf,
     options: CollectionOptions,
+    revision: u64,
+}
+
+/// A number no other store state in this process has had.
+fn next_revision() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Store {
+    /// Changes whenever the notes do, so a derived index (the search
+    /// filter's folded bodies) knows when it is stale.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// The loaded notes, in the sorted stable (path-sorted) order.
     pub fn notes(&self) -> &[Note] {
         &self.notes
@@ -225,6 +238,7 @@ impl Store {
     /// after a mutation. Mutations are rare next to reads, so the
     /// simple rebuild beats incremental index maintenance.
     fn reindex(&mut self) {
+        self.revision = next_revision();
         self.notes.sort_by(|a, b| a.path.cmp(&b.path));
         self.by_path = self
             .notes
@@ -336,6 +350,7 @@ pub fn load_collection(
         by_path: HashMap::new(),
         folder: folder.to_owned(),
         options,
+        revision: 0,
     };
     store.reindex();
     warnings.sort_by(|left, right| warning_path(left).cmp(warning_path(right)));

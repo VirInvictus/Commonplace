@@ -14,8 +14,8 @@ Status: the engine, the CLI, and the app shell are complete (roadmap
 Phases 1-11, tested and benchmarked; v0.4.0 shipped the render
 boundary and export core, v0.5.0 the CLI arc and M1, v0.6.0 the app
 shell and the search-field state machine). v0.7.0 ships the editor
-arc (Phases 12-14), and v0.8.0 ships preview and collections
-(Phases 15-16). The
+arc (Phases 12-14), v0.8.0 ships preview and collections
+(Phases 15-16), and v0.9.0 the typeset page (Phase 16A). The
 contract lives in `spec.md`; the phase plan in `roadmap.md`. Read
 both before any code change.
 
@@ -27,7 +27,11 @@ both before any code change.
   change: ask first.
 - `crates/commonplace/`: the GTK4 app (plain GTK4, no libadwaita; styled
   by `vir-gtk`). The editor uses GtkSourceView 5 and preview uses WebKitGTK 6.0.
-  Kanagawa Dragon.
+  Kanagawa Dragon. `styles.rs` decides what each stretch of a note is
+  (headless), `page.rs` sets it in type, `theme.rs` and
+  `assets/app.css` hold the colors, `present.rs` the list text. The
+  bundled Source Serif 4 is under `assets/fonts/` with its OFL text;
+  the WOFF2 copies for the preview are the same files recompressed.
 - `crates/commonplace-cli/`: the scriptable half. Arg parsing is stdlib
   until a CLI-phase decision says otherwise.
 - `research/`: committed research notes (source maps, parity surveys,
@@ -96,6 +100,9 @@ Every roadmap phase runs the same loop, in this order:
 - Notes are plain files: no database is required for operation. Any
   feature that wants an index keeps it derived (rebuildable), never
   authoritative. No cloud sync: files stay syncthing-safe by design.
+- The design rule is spec "The page": one paper, one text color, one
+  accent for structure. Look at a change in light and dark, and with
+  a real keyboard, before calling it done.
 - Atomic writes only; the engine never leaves a half-written note.
   Rename publishes complete bytes to an unoccupied destination before
   removing the old path. It checks the source and each referrer

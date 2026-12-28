@@ -1,6 +1,6 @@
-//! The two-pane NV shell (spec rows 71-73): the search field above the
-//! results list, the editor right, the sort picker between them, the
-//! folder watched live. The field runs the headless state machine
+//! The two-pane NV shell (spec rows 71-73): the search field across the
+//! top, the index of notes left, the page right, the folder watched
+//! live. Everything else is a window action behind the menu. The field runs the headless state machine
 //! ([`crate::field::FieldModel`], contract §1J) and this shell applies
 //! its actions; the list runs on the house shape (house §Q3); the
 //! editor keeps one undo buffer per visited note and flushes drafts
@@ -16,18 +16,20 @@ use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::*;
-use sourceview5::prelude::BufferExt;
 
 use commonplace_core::config::Config;
+use commonplace_core::query::needles;
 use commonplace_core::search::{FilterState, SortColumn, SortOptions, sort_visible};
 use commonplace_core::store::{CollectionOptions, Store, load_collection};
 
 use crate::collections::Collections;
 use crate::editor::{self, AUTOSAVE_MS, Debounce, Editor};
 use crate::field::{Action, Dir, FieldModel, Focus, Row};
-use crate::lists::{NoteNode, body_preview, note_factory};
+use crate::lists::{self, NoteNode, Record, Rows};
 use crate::preview::Preview;
 use crate::preview_model;
+use crate::theme::{self, PageColors};
+use crate::{keys, present};
 
 const APP_ID: &str = "io.github.virinvictus.Commonplace";
 
@@ -46,10 +48,11 @@ struct State {
     folder: PathBuf,
     collections: Collections,
     watch: Option<crate::watch::WatchHandle>,
-    applying_collection: bool,
     config: Config,
     config_path: PathBuf,
     sort: SortOptions,
+    /// The running search and the store revision it has seen.
+    filter: Option<(u64, FilterState)>,
     field: FieldModel,
     /// Guard: the shell is applying a model-driven SetText, so the
     /// entry's changed signal must not feed back into the model.
@@ -61,8 +64,12 @@ struct State {
     restore_save_source: Option<glib::SourceId>,
     list_store: gio::ListStore,
     selection: SingleSelection,
-    stack: Stack,
     search: SearchEntry,
+    rows: Rc<Rows>,
+    chrome: Chrome,
+    /// What the search looks for, marked in excerpts and on the page.
+    needles: Vec<String>,
+    query_error: Option<String>,
     editor: Editor,
     preview: Rc<Preview>,
     preview_wait: Debounce,
@@ -73,6 +80,17 @@ struct State {
 }
 
 type Shared = Rc<RefCell<State>>;
+
+/// The parts of the window that describe state instead of holding it.
+struct Chrome {
+    window: glib::WeakRef<ApplicationWindow>,
+    hint: Label,
+    count: Label,
+    sort: MenuButton,
+    collection: MenuButton,
+    stack: Stack,
+    empty: Label,
+}
 
 /// Build the window and every behavior inside it. Launch restore
 /// (spec row 73): the saved search seeds the field and the saved note
@@ -103,88 +121,130 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
 
     let window = ApplicationWindow::builder()
         .application(app)
-        .title(format!("Commonplace {}", commonplace_core::VERSION))
-        .default_width(980)
-        .default_height(680)
+        .title("Commonplace")
+        .default_width(1120)
+        .default_height(760)
         .build();
+    window.add_css_class("commonplace");
+    theme::install(&window);
 
-    let root = Box::new(Orientation::Vertical, 6);
-    root.set_margin_top(6);
-    root.set_margin_bottom(6);
-    root.set_margin_start(6);
-    root.set_margin_end(6);
-    window.set_child(Some(&root));
-
-    // The search field: the one field, on top.
+    // The one field is the title of the window.
     let search = SearchEntry::new();
     search.set_placeholder_text(Some("Search or create"));
     search.set_search_delay(25);
-    root.append(&search);
+    search.set_hexpand(true);
+    search.add_css_class("cp-field");
+    let hint = Label::new(None);
+    hint.add_css_class("cp-hint");
+    let field_line = Box::new(Orientation::Horizontal, 8);
+    field_line.set_hexpand(true);
+    field_line.append(&search);
+    field_line.append(&hint);
 
-    // The controls row: the column sort picker and its direction.
-    let controls = Box::new(Orientation::Horizontal, 6);
-    let sort_model = gtk4::StringList::new(&["Date Modified", "Date Created", "Title"]);
-    let picker = DropDown::builder().model(&sort_model).build();
-    picker.set_selected(0); // upstream's default: date modified
-    let reverse = ToggleButton::with_label("Reverse");
-    reverse.set_active(true); // upstream's default: date modified, reversed
-    // Binary state, not a suggested action: vir-gtk 1.5.0's quiet checked
-    // default renders it so, and the app-tier shim filed for it is gone.
-    controls.append(&picker);
-    controls.append(&reverse);
-    let collection_names = gtk4::StringList::new(&[]);
-    for collection in &collections.entries {
-        collection_names.append(&collection.name);
-    }
-    let collection_picker = DropDown::builder()
-        .model(&collection_names)
-        .tooltip_text("Active collection")
+    let collection_button = MenuButton::builder()
+        .tooltip_text("Folder of notes")
         .build();
-    collection_picker.set_selected(collections.active as u32);
-    let add_collection = Button::with_label("Add folder");
-    let collection_settings = Button::with_label("Collection settings");
-    controls.append(&collection_picker);
-    controls.append(&add_collection);
-    controls.append(&collection_settings);
     let preview_toggle = ToggleButton::with_label("Preview");
-    preview_toggle.set_tooltip_text(Some("Toggle live Markdown preview (Ctrl+Alt+P)"));
-    controls.append(&preview_toggle);
-    root.append(&controls);
+    preview_toggle.set_action_name(Some("win.preview"));
+    preview_toggle.set_tooltip_text(Some("Show the finished page (Ctrl+Alt+P)"));
+    let menu_button = MenuButton::builder()
+        .icon_name("open-menu-symbolic")
+        .tooltip_text("Menu (F10)")
+        .primary(true)
+        .menu_model(&main_menu())
+        .build();
+    let bar = Box::new(Orientation::Horizontal, 4);
+    bar.add_css_class("cp-bar");
+    bar.append(&WindowControls::new(PackType::Start));
+    bar.append(&collection_button);
+    bar.append(&field_line);
+    bar.append(&preview_toggle);
+    bar.append(&menu_button);
+    bar.append(&WindowControls::new(PackType::End));
+    for button in [
+        collection_button.upcast_ref::<Widget>(),
+        preview_toggle.upcast_ref(),
+        menu_button.upcast_ref(),
+    ] {
+        button.set_valign(Align::Center);
+    }
+    let handle = WindowHandle::new();
+    handle.set_child(Some(&bar));
 
-    // The panes: list left, editor right.
-    let paned = Paned::new(Orientation::Horizontal);
-    paned.set_position(380);
-    paned.set_vexpand(true);
-    root.append(&paned);
+    // GTK hides a window's titlebar in fullscreen, and this one holds
+    // the search field. So the bar is content, and the titlebar slot
+    // gets a placeholder that keeps GTK from adding its own.
+    let titlebar = Box::new(Orientation::Horizontal, 0);
+    titlebar.set_visible(false);
+    window.set_titlebar(Some(&titlebar));
+
+    // The index: a count and the sort, then the notes.
+    let count = Label::new(None);
+    count.set_xalign(0.0);
+    count.set_hexpand(true);
+    let sort_button = MenuButton::builder()
+        .menu_model(&sort_menu())
+        .tooltip_text("Sort the list")
+        .build();
+    let index_head = Box::new(Orientation::Horizontal, 6);
+    index_head.add_css_class("cp-index-head");
+    index_head.append(&count);
+    index_head.append(&sort_button);
 
     let list_store = gio::ListStore::new::<NoteNode>();
     let selection = SingleSelection::new(Some(list_store.clone()));
     selection.set_autoselect(false);
     selection.set_can_unselect(true);
-    let list = ListView::new(Some(selection.clone()), Some(note_factory()));
-    let scrolled = ScrolledWindow::new();
-    scrolled.set_child(Some(&list));
-    scrolled.set_vexpand(true);
-
+    let list = ListView::new(Some(selection.clone()), None::<SignalListItemFactory>);
+    let scrolled = ScrolledWindow::builder()
+        .child(&list)
+        .hscrollbar_policy(PolicyType::Never)
+        .vexpand(true)
+        .build();
     let stack = Stack::new();
     stack.add_named(&scrolled, Some("list"));
-    let empty_label = Label::new(None);
-    empty_label.set_wrap(true);
-    empty_label.add_css_class("dimmed");
-    empty_label.set_valign(Align::Center);
-    empty_label.set_halign(Align::Center);
-    stack.add_named(&empty_label, Some("empty"));
-    paned.set_start_child(Some(&stack));
+    let empty = Label::new(None);
+    empty.set_wrap(true);
+    empty.set_justify(Justification::Center);
+    empty.add_css_class("cp-blank-text");
+    empty.set_margin_start(18);
+    empty.set_margin_end(18);
+    stack.add_named(&empty, Some("empty"));
+    let index = Box::new(Orientation::Vertical, 0);
+    index.add_css_class("cp-index");
+    index.set_width_request(230);
+    index.append(&index_head);
+    index.append(&stack);
 
-    let editor = Editor::new();
+    let editor = Editor::new(&PageColors::house(vir_gtk::portal::is_dark()));
     let preview = Preview::new();
     let document_panes = Paned::new(Orientation::Horizontal);
     document_panes.set_start_child(Some(&editor.pane));
     document_panes.set_end_child(Some(&preview.pane));
-    document_panes.set_position(360);
+    document_panes.set_shrink_start_child(false);
+    document_panes.set_shrink_end_child(false);
+    let paned = Paned::new(Orientation::Horizontal);
+    paned.set_start_child(Some(&index));
     paned.set_end_child(Some(&document_panes));
+    paned.set_resize_start_child(false);
+    paned.set_shrink_start_child(false);
+    paned.set_shrink_end_child(false);
+    paned.set_position(340);
+    paned.set_vexpand(true);
+    let content = Box::new(Orientation::Vertical, 0);
+    content.append(&handle);
+    content.append(&paned);
+    window.set_child(Some(&content));
+    {
+        let page = Rc::downgrade(&editor.page);
+        vir_gtk::portal::connect_dark_changed(&window, move |dark| {
+            if let Some(page) = page.upgrade() {
+                page.color(&PageColors::house(dark));
+            }
+        });
+    }
+
     let editor_view = editor.view.clone();
-    let external = editor.external.clone();
     let recover = editor.recover.clone();
     let scratch = editor.scratch();
     let auto_pair = !config
@@ -203,32 +263,53 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
         search.set_text(field.text());
     }
 
-    let state: Shared = Rc::new(RefCell::new(State {
-        store,
-        folder: folder.clone(),
-        collections,
-        watch: None,
-        applying_collection: false,
-        config,
-        config_path,
-        sort: SortOptions::default(),
-        field,
-        applying_text: false,
-        applying_selection: false,
-        pending_restore: None,
-        restore_save_source: None,
-        list_store,
-        selection: selection.clone(),
-        stack: stack.clone(),
-        search: search.clone(),
-        editor,
-        preview: preview.clone(),
-        preview_wait: Debounce::default(),
-        autosave: Debounce::default(),
-        restyle: Debounce::default(),
-        composing: false,
-        deferred_reconcile: false,
-    }));
+    let state: Shared = Rc::new_cyclic(|weak: &std::rc::Weak<RefCell<State>>| {
+        let weak = weak.clone();
+        let rows = Rows::new(move |path| {
+            let state = weak.upgrade()?;
+            let state = state.try_borrow().ok()?;
+            let note = state.store.find_by_path(path)?;
+            Some(present::excerpt(note.body.as_str(), &state.needles))
+        });
+        list.set_factory(Some(&rows.factory()));
+        RefCell::new(State {
+            store,
+            folder: folder.clone(),
+            collections,
+            watch: None,
+            config,
+            config_path,
+            sort: SortOptions::default(),
+            filter: None,
+            field,
+            applying_text: false,
+            applying_selection: false,
+            pending_restore: None,
+            restore_save_source: None,
+            list_store,
+            selection: selection.clone(),
+            search: search.clone(),
+            rows,
+            chrome: Chrome {
+                window: window.downgrade(),
+                hint,
+                count,
+                sort: sort_button,
+                collection: collection_button,
+                stack,
+                empty,
+            },
+            needles: Vec::new(),
+            query_error: None,
+            editor,
+            preview: preview.clone(),
+            preview_wait: Debounce::default(),
+            autosave: Debounce::default(),
+            restyle: Debounce::default(),
+            composing: false,
+            deferred_reconcile: false,
+        })
+    });
 
     let weak = Rc::downgrade(&state);
     let follow = weak.clone();
@@ -242,7 +323,7 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
                     .store
                     .notes()
                     .iter()
-                    .map(|note| note.display_title().to_owned())
+                    .map(present::title)
                     .collect()
             })
         },
@@ -254,55 +335,6 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
         },
     );
 
-    {
-        let weak = Rc::downgrade(&state);
-        let list_panes = paned.clone();
-        let previous = std::cell::Cell::new(None);
-        preview_toggle.connect_toggled(move |toggle| {
-            let Some(state) = weak.upgrade() else {
-                return;
-            };
-            let visible = toggle.is_active();
-            if visible {
-                previous.set(Some(list_panes.position()));
-                let list_width = list_panes.position().min(290);
-                list_panes.set_position(list_width);
-                document_panes.set_position((list_panes.width() - list_width) / 2);
-            } else if let Some(width) = previous.take() {
-                list_panes.set_position(width);
-            }
-            state.borrow().preview.set_visible(visible);
-            schedule_preview(&state);
-        });
-    }
-    {
-        let weak = Rc::downgrade(&state);
-        let parent = window.downgrade();
-        preview.export.connect_clicked(move |_| {
-            let (Some(state), Some(parent)) = (weak.upgrade(), parent.upgrade()) else {
-                return;
-            };
-            let borrowed = state.borrow();
-            let Some(path) = borrowed.editor.active_path() else {
-                return;
-            };
-            let Some(note) = borrowed.store.find_by_path(path) else {
-                return;
-            };
-            let draft = editor::buffer_text(&borrowed.editor.view.buffer());
-            let rendered = preview_model::render(
-                &draft,
-                0,
-                note.display_title(),
-                borrowed.store.notes(),
-                &borrowed.folder,
-                true,
-            );
-            borrowed
-                .preview
-                .save_html(&parent, note.display_title(), &rendered);
-        });
-    }
     {
         let follow = Rc::downgrade(&state);
         let source = Rc::downgrade(&state);
@@ -328,84 +360,8 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
         );
     }
 
-    {
-        let weak = Rc::downgrade(&state);
-        collection_picker.connect_selected_notify(move |picker| {
-            let Some(state) = weak.upgrade() else {
-                return;
-            };
-            if state.borrow().applying_collection {
-                return;
-            }
-            let index = picker.selected() as usize;
-            if !switch_collection(&state, index) {
-                let current = state.borrow().collections.active;
-                state.borrow_mut().applying_collection = true;
-                picker.set_selected(current as u32);
-                state.borrow_mut().applying_collection = false;
-            }
-        });
-    }
-    {
-        let weak = Rc::downgrade(&state);
-        let parent = window.downgrade();
-        add_collection.connect_clicked(move |_| {
-            let (Some(state), Some(parent)) = (weak.upgrade(), parent.upgrade()) else {
-                return;
-            };
-            let picker = collection_picker.clone();
-            let names = collection_names.clone();
-            gtk4::FileDialog::builder()
-                .title("Choose a notes folder")
-                .build()
-                .select_folder(Some(&parent), gio::Cancellable::NONE, move |result| {
-                    let Ok(folder) = result else {
-                        return;
-                    };
-                    let Some(path) = folder.path() else {
-                        return;
-                    };
-                    let mut borrowed = state.borrow_mut();
-                    let index = borrowed.collections.add(path);
-                    let name = (index >= names.n_items() as usize)
-                        .then(|| borrowed.collections.entries[index].name.clone());
-                    drop(borrowed);
-                    if let Some(name) = name {
-                        names.append(&name);
-                    }
-                    picker.set_selected(index as u32);
-                });
-        });
-    }
-    {
-        let weak = Rc::downgrade(&state);
-        let parent = window.downgrade();
-        collection_settings.connect_clicked(move |_| {
-            if let (Some(state), Some(parent)) = (weak.upgrade(), parent.upgrade()) {
-                show_collection_settings(&state, &parent);
-            }
-        });
-    }
-
-    // Sort picker + reverse flip -> repopulate.
-    {
-        let state = state.clone();
-        picker.connect_selected_notify(move |picker| {
-            state.borrow_mut().sort.column = match picker.selected() {
-                1 => SortColumn::DateCreated,
-                2 => SortColumn::Title,
-                _ => SortColumn::DateModified,
-            };
-            populate(&state);
-        });
-    }
-    {
-        let state = state.clone();
-        reverse.connect_toggled(move |button| {
-            state.borrow_mut().sort.reverse = button.is_active();
-            populate(&state);
-        });
-    }
+    install_actions(app, &window, &state, &paned, &document_panes);
+    name_collections(&state);
 
     // The search field feeds the model; the model's actions come back
     // through apply_actions (the completion SetText arrives inside the
@@ -510,32 +466,11 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
                 return;
             }
             let path = selected_path(selection);
-            let position = path
-                .as_deref()
-                .and_then(|path| visible_position_of(&list_store_from(&state), path));
+            let list_store = state.borrow().list_store.clone();
+            let position = path.and_then(|path| position_of(&list_store, &path));
             let actions = state.borrow_mut().field.on_external_selection(position);
             refresh_editor(&state);
             apply_actions(&state, actions);
-        });
-    }
-    {
-        let weak = Rc::downgrade(&state);
-        let parent = window.downgrade();
-        external.connect_clicked(move |_| {
-            let (Some(state), Some(parent)) = (weak.upgrade(), parent.upgrade()) else {
-                return;
-            };
-            if !flush_editor(&state) {
-                return;
-            }
-            if let Some(path) = state.borrow().editor.active_path()
-                && let Err(error) = editor::launch_external(&parent, path)
-            {
-                state
-                    .borrow()
-                    .editor
-                    .message(&format!("Could not open the external editor. {error}"));
-            }
         });
     }
     {
@@ -555,30 +490,16 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
     }
     {
         let weak = Rc::downgrade(&state);
-        let parent = window.downgrade();
-        let toggle = preview_toggle.clone();
         let controller = EventControllerKey::new();
         controller.set_propagation_phase(PropagationPhase::Capture);
         controller.connect_key_pressed(move |_, key, _, mods| {
             let Some(state) = weak.upgrade() else {
                 return glib::Propagation::Proceed;
             };
-            let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
-            let alt = mods.contains(gdk::ModifierType::ALT_MASK);
-            let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
-            if ctrl && !alt && !shift && key == Key::l {
+            let plain =
+                !mods.intersects(gdk::ModifierType::ALT_MASK | gdk::ModifierType::SHIFT_MASK);
+            if plain && mods.contains(gdk::ModifierType::CONTROL_MASK) && key == Key::l {
                 state.borrow().search.grab_focus();
-            } else if ctrl && alt && !shift && key == Key::p {
-                toggle.set_active(!toggle.is_active());
-            } else if ctrl && !alt && !shift && key == Key::q {
-                if let Some(parent) = parent.upgrade() {
-                    parent.close();
-                }
-            } else if ctrl && !alt && shift && key.to_lower() == Key::e {
-                let external = state.borrow().editor.external.clone();
-                external.emit_clicked();
-            } else if ctrl && !alt && shift && key.to_lower() == Key::k {
-                state.borrow().editor.toggle_word_count();
             } else if key == Key::Escape
                 && state.borrow().editor.view.has_focus()
                 && !state.borrow().composing
@@ -591,6 +512,19 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
             glib::Propagation::Stop
         });
         window.add_controller(controller);
+    }
+
+    {
+        let weak = Rc::downgrade(&state);
+        let focus = EventControllerFocus::new();
+        focus.connect_enter(move |_| {
+            if let Some(state) = weak.upgrade()
+                && let Ok(state) = state.try_borrow()
+            {
+                state.editor.mark_found(&[]);
+            }
+        });
+        editor_view.add_controller(focus);
     }
 
     // Typing while the list is focused forwards to the field
@@ -612,7 +546,7 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
                 return glib::signal::Propagation::Proceed;
             }
             let mut borrowed = state.borrow_mut();
-            let mut text = borrowed.field.text().to_owned();
+            let mut text = borrowed.field.query().to_owned();
             text.push(ch);
             let actions = borrowed.field.on_text_changed(&text);
             drop(borrowed);
@@ -660,6 +594,12 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
         });
     }
 
+    // Typing always starts in the field, over any restored search.
+    {
+        let search = state.borrow().search.clone();
+        search.grab_focus();
+        search.select_region(0, -1);
+    }
     window.present();
     window
 }
@@ -669,10 +609,12 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
 fn build_empty(app: &Application, folder: &Path, reason: &str) -> gtk4::ApplicationWindow {
     let window = ApplicationWindow::builder()
         .application(app)
-        .title(format!("Commonplace {}", commonplace_core::VERSION))
+        .title("Commonplace")
         .default_width(680)
         .default_height(320)
         .build();
+    window.add_css_class("commonplace");
+    theme::install(&window);
     let label = Label::new(Some(&format!(
         "The notes folder could not be opened.\n\n{}\n\nConfigure it with:\n  commonplace-cli config --set notes_dir {}",
         reason,
@@ -681,7 +623,7 @@ fn build_empty(app: &Application, folder: &Path, reason: &str) -> gtk4::Applicat
     label.set_wrap(true);
     label.set_valign(Align::Center);
     label.set_halign(Align::Center);
-    label.add_css_class("dimmed");
+    label.add_css_class("cp-blank-text");
     let pane = Box::new(Orientation::Vertical, 12);
     pane.set_margin_top(18);
     pane.set_margin_bottom(18);
@@ -741,7 +683,9 @@ fn reconcile_and_populate(state: &Shared) {
         }
         let folder = borrowed.folder.clone();
         if let Err(e) = borrowed.store.reconcile(&folder) {
-            eprintln!("commonplace: reconcile failed: {e}");
+            borrowed
+                .editor
+                .message(&format!("Could not read the folder again. {e}"));
             return;
         }
     }
@@ -758,7 +702,9 @@ fn start_watching(state: &Shared) {
         let _ = tx.try_send(crate::watch::FolderMoved);
     }) {
         Ok(handle) => state.borrow_mut().watch = Some(handle),
-        Err(error) => eprintln!("commonplace: watch failed: {error}"),
+        Err(error) => state.borrow().editor.message(&format!(
+            "Changes made outside Commonplace will not show up. {error}"
+        )),
     }
     let weak = Rc::downgrade(state);
     glib::spawn_future_local(async move {
@@ -955,9 +901,11 @@ fn apply_actions(state: &Shared, actions: Vec<Action>) {
                     };
                     match borrowed.store.create_note(&title, &draft) {
                         Ok(note) => note.path.clone(),
-                        Err(e) => {
-                            eprintln!("commonplace: create failed: {e}");
-                            continue;
+                        Err(error) => {
+                            borrowed
+                                .editor
+                                .message(&format!("Could not create the note. {error}"));
+                            return;
                         }
                     }
                 };
@@ -976,7 +924,7 @@ fn apply_actions(state: &Shared, actions: Vec<Action>) {
                     populate(state);
                 }
                 // The new note becomes the selection; focus its body.
-                select_by_path(state, &path.display().to_string());
+                select_by_path(state, &path);
                 let view = state.borrow().editor.view.clone();
                 let scratch = state.borrow().editor.scratch();
                 if view.buffer() != scratch {
@@ -987,7 +935,7 @@ fn apply_actions(state: &Shared, actions: Vec<Action>) {
                 view.grab_focus();
             }
             Action::EditNote { path } => {
-                select_by_path(state, &path);
+                select_by_path(state, Path::new(&path));
                 let view = state.borrow().editor.view.clone();
                 view.grab_focus();
             }
@@ -996,6 +944,7 @@ fn apply_actions(state: &Shared, actions: Vec<Action>) {
             }
         }
     }
+    describe(state);
 }
 
 fn sync_search_text(state: &Shared) {
@@ -1022,7 +971,7 @@ fn apply_selection(state: &Shared, position: Option<u32>) {
 
 fn refresh_editor(state: &Shared) {
     let mut borrowed = state.borrow_mut();
-    let path = selected_path(&borrowed.selection).map(PathBuf::from);
+    let path = selected_path(&borrowed.selection);
     let State {
         editor,
         config,
@@ -1035,10 +984,14 @@ fn refresh_editor(state: &Shared) {
     }
     let note = path.as_deref().and_then(|path| store.find_by_path(path));
     let buffer = editor.show(note, config, !field.text().trim().is_empty());
+    if !borrowed.editor.view.has_focus() {
+        borrowed.editor.mark_found(&borrowed.needles);
+    }
     drop(borrowed);
     if let Some(buffer) = buffer {
         connect_editor_buffer(state, &buffer);
     }
+    describe(state);
     schedule_preview(state);
 }
 
@@ -1127,11 +1080,6 @@ fn connect_editor_buffer(state: &Shared, buffer: &sourceview5::Buffer) {
                     flush_editor(&state);
                 }
             });
-        // Enforce the cap immediately so the language engine never
-        // receives a new highlighting pass over a large buffer.
-        if buffer.char_count() as usize > crate::markdown::NOTE_LIMIT {
-            buffer.set_highlight_syntax(false);
-        }
         let weak = Rc::downgrade(&state);
         let buffer = buffer.clone();
         borrowed
@@ -1139,7 +1087,7 @@ fn connect_editor_buffer(state: &Shared, buffer: &sourceview5::Buffer) {
             .schedule(std::time::Duration::from_millis(45), move || {
                 if let Some(state) = weak.upgrade() {
                     let borrowed = state.borrow();
-                    editor::style(&buffer);
+                    borrowed.editor.page.style(&buffer);
                     if borrowed.editor.view.buffer() == buffer {
                         borrowed.editor.update_word_count(&buffer);
                     }
@@ -1167,35 +1115,17 @@ fn flush_editor(state: &Shared) -> bool {
     editor.flush(store)
 }
 
-fn select_by_path(state: &Shared, wanted: &str) {
-    let borrowed = state.borrow();
-    let list_store = borrowed.list_store.clone();
-    drop(borrowed);
-    for position in 0..list_store.n_items() {
-        let node = list_store
-            .item(position)
-            .and_downcast::<NoteNode>()
-            .expect("the model is NoteNode");
-        if node.path() == wanted {
-            apply_selection(state, Some(position));
-            return;
-        }
+fn select_by_path(state: &Shared, wanted: &Path) {
+    let list_store = state.borrow().list_store.clone();
+    if let Some(position) = position_of(&list_store, wanted) {
+        apply_selection(state, Some(position as u32));
     }
 }
 
-fn list_store_from(state: &Shared) -> gio::ListStore {
-    state.borrow().list_store.clone()
-}
-
-fn visible_position_of(list_store: &gio::ListStore, path: &str) -> Option<usize> {
-    (0..list_store.n_items())
-        .find(|position| {
-            list_store
-                .item(*position)
-                .and_downcast::<NoteNode>()
-                .is_some_and(|node| node.path() == path)
-        })
-        .map(|p| p as usize)
+fn position_of(list_store: &gio::ListStore, wanted: &Path) -> Option<usize> {
+    list_store
+        .iter::<NoteNode>()
+        .position(|node| node.is_ok_and(|node| node.path() == wanted))
 }
 
 /// Debounced launch-restore persistence (spec row 73): the config
@@ -1243,83 +1173,453 @@ const LIST_INVALID_POSITION: u32 = gtk4::INVALID_LIST_POSITION;
 /// feed the fresh view back to the field model (whose completion
 /// actions apply before this returns).
 fn populate(state: &Shared) {
-    let (view_rows, selected_path) = {
-        let borrowed = state.borrow();
-        let notes = borrowed.store.notes();
-        let mut indexes: Vec<usize> = (0..notes.len()).collect();
-        sort_visible(&mut indexes, notes, borrowed.sort);
-
-        let query = borrowed.field.text().to_owned();
-        let visible: Vec<usize> = if query.is_empty() {
-            indexes
+    let found = {
+        let mut borrowed = state.borrow_mut();
+        let State {
+            store,
+            sort,
+            field,
+            folder,
+            needles: marks,
+            query_error,
+            filter,
+            ..
+        } = &mut *borrowed;
+        let notes = store.notes();
+        let query = field.query();
+        let visible = if query.is_empty() {
+            let mut indexes: Vec<usize> = (0..notes.len()).collect();
+            sort_visible(&mut indexes, notes, *sort);
+            Ok(indexes)
         } else {
-            let mut filter = FilterState::new(borrowed.sort);
-            match filter.update(&query, notes) {
-                Ok(view) => view,
-                Err(e) => {
-                    // Grammar failures keep the previous results
-                    // showing (row 59's error values, row 17's
-                    // selection contract).
-                    eprintln!("commonplace: query error: {e}");
-                    return;
-                }
+            let revision = store.revision();
+            if filter.as_ref().is_none_or(|(seen, _)| *seen != revision) {
+                *filter = Some((revision, FilterState::new(*sort)));
             }
+            let (_, filter) = filter.as_mut().expect("just filled");
+            filter.set_sort(*sort);
+            filter.update(query, notes)
         };
-
-        let selected_path = selected_path(&borrowed.selection);
-        let rows: Vec<Row> = visible
-            .iter()
-            .map(|&index| {
-                let note = &notes[index];
-                Row {
-                    path: note.path.display().to_string(),
-                    title: note.display_title().to_owned(),
-                }
-            })
-            .collect();
-        (rows, selected_path)
+        match visible {
+            Ok(visible) => {
+                *query_error = None;
+                // Marking a lone letter would mark half the page.
+                *marks = needles(query)
+                    .into_iter()
+                    .filter(|needle| !needle.is_ascii() || needle.len() > 1)
+                    .collect();
+                let by_created = sort.column == SortColumn::DateCreated;
+                Some(
+                    visible
+                        .iter()
+                        .map(|&index| {
+                            let note = &notes[index];
+                            Record {
+                                path: note.path.clone(),
+                                title: present::title(note),
+                                folder: note
+                                    .path
+                                    .strip_prefix(&*folder)
+                                    .ok()
+                                    .and_then(Path::parent)
+                                    .map(|folder| folder.display().to_string())
+                                    .unwrap_or_default(),
+                                stamp: if by_created { note.created } else { note.mtime },
+                            }
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            }
+            Err(error) => {
+                // A half-typed query keeps the last results showing
+                // (row 59) and says what it is waiting for.
+                *query_error = Some(error.to_string());
+                None
+            }
+        }
+    };
+    let Some(records) = found else {
+        // The kept rows answer an older search, so only a title that
+        // still completes the text may stay selected. Return creates
+        // a note called "Plans (draft" instead of opening another.
+        let view = state.borrow().field.view().to_vec();
+        let actions = state.borrow_mut().field.set_view(view);
+        apply_actions(state, actions);
+        return;
     };
 
-    let (list_store, stack, nodes) = {
-        let borrowed = state.borrow();
-        let nodes: Vec<_> = view_rows
-            .iter()
-            .map(|row| {
-                let body = borrowed
-                    .store
-                    .find_by_path(Path::new(&row.path))
-                    .map_or("", |note| note.body.as_str());
-                let relative = Path::new(&row.path).strip_prefix(&borrowed.folder).ok();
-                let display = relative
-                    .filter(|path| path.components().count() > 1)
-                    .map_or_else(|| row.title.clone(), |path| path.display().to_string());
-                NoteNode::new(&display, &body_preview(body), &row.path)
-            })
-            .collect();
-        (borrowed.list_store.clone(), borrowed.stack.clone(), nodes)
-    };
-    let position = view_rows
+    let view: Vec<Row> = records
         .iter()
-        .position(|row| Some(row.path.as_str()) == selected_path.as_deref())
-        .map(|position| position as u32);
-    state.borrow_mut().applying_selection = true;
-    list_store.splice(0, list_store.n_items(), &nodes);
-    stack.set_visible_child_name(if nodes.is_empty() { "empty" } else { "list" });
-    apply_selection(state, position);
+        .map(|record| Row {
+            path: record.path.display().to_string(),
+            title: record.title.clone(),
+        })
+        .collect();
+    let (list_store, rows, selected) = {
+        let mut borrowed = state.borrow_mut();
+        borrowed.applying_selection = true;
+        (
+            borrowed.list_store.clone(),
+            borrowed.rows.clone(),
+            selected_path(&borrowed.selection),
+        )
+    };
+    lists::update(&list_store, records);
+    rows.refresh();
+    let position = selected.and_then(|path| position_of(&list_store, &path));
+    apply_selection(state, position.map(|position| position as u32));
 
     // The model sees the fresh view (and answers with completion
     // actions); the applying guard keeps its SetText out of the
     // changed signal.
-    let actions = state.borrow_mut().field.set_view(view_rows);
+    let actions = state.borrow_mut().field.set_view(view);
     apply_actions(state, actions);
 }
 
-fn selected_path(selection: &SingleSelection) -> Option<String> {
-    if selection.selected() == LIST_INVALID_POSITION {
-        return None;
-    }
+fn selected_path(selection: &SingleSelection) -> Option<PathBuf> {
     selection
         .selected_item()
         .and_downcast::<NoteNode>()
-        .map(|node| node.path())
+        .map(|node| node.path().to_owned())
+}
+
+// -- chrome ---------------------------------------------------------------------
+
+/// Say what the window is showing: the count, the sort, what Return
+/// would do, and what an empty page is for.
+fn describe(state: &Shared) {
+    let Ok(borrowed) = state.try_borrow() else {
+        return;
+    };
+    let chrome = &borrowed.chrome;
+    let typed = borrowed.field.query().trim();
+    let shown = borrowed.list_store.n_items() as usize;
+    let total = borrowed.store.len();
+    let selected = borrowed.editor.has_note();
+
+    let plural = if total == 1 { "note" } else { "notes" };
+    chrome.count.set_text(&if shown == total {
+        format!("{total} {plural}")
+    } else {
+        format!("{shown} of {total} {plural}")
+    });
+    let column = match borrowed.sort.column {
+        SortColumn::DateModified => "Modified",
+        SortColumn::DateCreated => "Created",
+        SortColumn::Title => "Title",
+    };
+    let arrow = if borrowed.sort.reverse { "↓" } else { "↑" };
+    chrome.sort.set_label(&format!("{column} {arrow}"));
+    chrome
+        .collection
+        .set_label(&borrowed.collections.current().name);
+
+    let hint = match &borrowed.query_error {
+        Some(error) => error.trim_start_matches("query has "),
+        None if typed.is_empty() => "",
+        None if selected => "↵ edit",
+        None => "↵ create",
+    };
+    chrome.hint.set_text(hint);
+
+    chrome
+        .stack
+        .set_visible_child_name(if shown == 0 { "empty" } else { "list" });
+    chrome.empty.set_text(if total == 0 {
+        "This folder has no notes yet."
+    } else {
+        "No note matches."
+    });
+    if !typed.is_empty() {
+        borrowed.editor.set_blank(
+            &format!("Create “{typed}”"),
+            "Press Return, or start writing here.",
+        );
+    } else if total == 0 {
+        borrowed.editor.set_blank(
+            "The first note",
+            "Type a title above and press Return to begin.",
+        );
+    } else {
+        borrowed.editor.set_blank(
+            "Search or create",
+            "Type to find a note. Return opens the match,\nor creates a note with that title.",
+        );
+    }
+
+    if let Some(window) = chrome.window.upgrade() {
+        let title = borrowed
+            .editor
+            .active_path()
+            .and_then(|path| borrowed.store.find_by_path(path))
+            .map_or_else(
+                || "Commonplace".to_owned(),
+                |note| format!("{} · Commonplace", present::title(note)),
+            );
+        window.set_title(Some(&title));
+        for name in ["external", "save-html"] {
+            if let Some(action) = window
+                .lookup_action(name)
+                .and_downcast::<gio::SimpleAction>()
+            {
+                action.set_enabled(selected);
+            }
+        }
+    }
+}
+
+fn main_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    let show = gio::Menu::new();
+    show.append(Some("Live preview"), Some("win.preview"));
+    show.append(Some("Word count"), Some("win.word-count"));
+    menu.append_section(None, &show);
+    let note = gio::Menu::new();
+    note.append(Some("Open in another editor"), Some("win.external"));
+    note.append(Some("Save as HTML…"), Some("win.save-html"));
+    note.append(Some("Preview theme…"), Some("win.preview-theme"));
+    menu.append_section(None, &note);
+    let app = gio::Menu::new();
+    app.append(Some("Keyboard shortcuts"), Some("win.keys"));
+    app.append(Some("Close"), Some("win.close"));
+    menu.append_section(None, &app);
+    menu
+}
+
+fn sort_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    let columns = gio::Menu::new();
+    columns.append(Some("Date modified"), Some("win.sort::modified"));
+    columns.append(Some("Date created"), Some("win.sort::created"));
+    columns.append(Some("Title"), Some("win.sort::title"));
+    menu.append_section(None, &columns);
+    let order = gio::Menu::new();
+    order.append(Some("Descending"), Some("win.descending"));
+    menu.append_section(None, &order);
+    menu
+}
+
+/// Rebuild the folder menu after a collection was added.
+fn name_collections(state: &Shared) {
+    let borrowed = state.borrow();
+    let folders = gio::Menu::new();
+    for (index, collection) in borrowed.collections.entries.iter().enumerate() {
+        let item = gio::MenuItem::new(Some(&collection.name), None);
+        item.set_action_and_target_value(
+            Some("win.collection"),
+            Some(&(index as i32).to_variant()),
+        );
+        folders.append_item(&item);
+    }
+    let edit = gio::Menu::new();
+    edit.append(Some("Add a folder…"), Some("win.add-folder"));
+    edit.append(Some("Folder settings…"), Some("win.folder-settings"));
+    let menu = gio::Menu::new();
+    menu.append_section(None, &folders);
+    menu.append_section(None, &edit);
+    borrowed.chrome.collection.set_menu_model(Some(&menu));
+}
+
+/// Applies a new action state, or refuses it by returning false.
+type Change = std::boxed::Box<dyn Fn(&Shared, &glib::Variant) -> bool>;
+
+/// Every command that is not a keystroke in the field or on the page.
+fn install_actions(
+    app: &Application,
+    window: &ApplicationWindow,
+    state: &Shared,
+    panes: &Paned,
+    document_panes: &Paned,
+) {
+    let plain = |name: &str, run: fn(&Shared, &ApplicationWindow)| {
+        let action = gio::SimpleAction::new(name, None);
+        let weak = Rc::downgrade(state);
+        let parent = window.downgrade();
+        action.connect_activate(move |_, _| {
+            if let (Some(state), Some(parent)) = (weak.upgrade(), parent.upgrade()) {
+                run(&state, &parent);
+            }
+        });
+        window.add_action(&action);
+    };
+    plain("close", |_, window| window.close());
+    plain("keys", |_, window| keys::show(window));
+    plain("folder-settings", show_collection_settings);
+    plain("add-folder", add_folder);
+    plain("external", open_external);
+    plain("save-html", save_html);
+    plain("preview-theme", |state, window| {
+        let _ = WidgetExt::activate_action(window, "win.show-preview", None);
+        let preview = state.borrow().preview.clone();
+        preview.show_theme(window);
+    });
+
+    // A stateful action whose change handler may refuse the change.
+    let stateful =
+        |name: &str, parameter: Option<&glib::VariantTy>, initial: glib::Variant, apply: Change| {
+            let action = gio::SimpleAction::new_stateful(name, parameter, &initial);
+            let weak = Rc::downgrade(state);
+            action.connect_change_state(move |action, value| {
+                if let (Some(state), Some(value)) = (weak.upgrade(), value)
+                    && apply(&state, value)
+                {
+                    action.set_state(value);
+                }
+            });
+            window.add_action(&action);
+            action
+        };
+    let (list_panes, document_panes) = (panes.clone(), document_panes.clone());
+    let previous = std::cell::Cell::new(None);
+    let preview = stateful(
+        "preview",
+        None,
+        false.to_variant(),
+        std::boxed::Box::new(move |state, value| {
+            let visible = value.get().unwrap_or(false);
+            if visible {
+                previous.set(Some(list_panes.position()));
+                let list_width = list_panes.position().min(290);
+                list_panes.set_position(list_width);
+                document_panes.set_position((list_panes.width() - list_width) / 2);
+            } else if let Some(width) = previous.take() {
+                list_panes.set_position(width);
+            }
+            state.borrow().preview.set_visible(visible);
+            schedule_preview(state);
+            true
+        }),
+    );
+    let show = gio::SimpleAction::new("show-preview", None);
+    show.connect_activate(move |_, _| {
+        if preview.state().and_then(|state| state.get()) == Some(false) {
+            preview.change_state(&true.to_variant());
+        }
+    });
+    window.add_action(&show);
+    stateful(
+        "word-count",
+        None,
+        true.to_variant(),
+        std::boxed::Box::new(|state, value| {
+            let shown = value.get().unwrap_or(true);
+            state.borrow().editor.show_word_count(shown);
+            true
+        }),
+    );
+    let descending = stateful(
+        "descending",
+        None,
+        state.borrow().sort.reverse.to_variant(),
+        std::boxed::Box::new(|state, value| {
+            state.borrow_mut().sort.reverse = value.get().unwrap_or(true);
+            populate(state);
+            true
+        }),
+    );
+    stateful(
+        "sort",
+        Some(glib::VariantTy::STRING),
+        "modified".to_variant(),
+        std::boxed::Box::new(move |state, value| {
+            let column = match value.str() {
+                Some("created") => SortColumn::DateCreated,
+                Some("title") => SortColumn::Title,
+                _ => SortColumn::DateModified,
+            };
+            // Each column starts in the order people read it: newest
+            // first for dates, A to Z for titles.
+            let newest_first = column != SortColumn::Title;
+            state.borrow_mut().sort.column = column;
+            descending.change_state(&newest_first.to_variant());
+            true
+        }),
+    );
+    let active = state.borrow().collections.active as i32;
+    stateful(
+        "collection",
+        Some(glib::VariantTy::INT32),
+        active.to_variant(),
+        std::boxed::Box::new(|state, value| {
+            value
+                .get::<i32>()
+                .is_some_and(|index| switch_collection(state, index as usize))
+        }),
+    );
+
+    for (action, keys) in [
+        ("win.preview", "<Control><Alt>p"),
+        ("win.word-count", "<Control><Shift>k"),
+        ("win.external", "<Control><Shift>e"),
+        ("win.keys", "<Control>question"),
+        ("win.close", "<Control>q"),
+    ] {
+        app.set_accels_for_action(action, &[keys]);
+    }
+}
+
+fn add_folder(state: &Shared, parent: &ApplicationWindow) {
+    let weak = Rc::downgrade(state);
+    let window = parent.downgrade();
+    gtk4::FileDialog::builder()
+        .title("Choose a notes folder")
+        .build()
+        .select_folder(Some(parent), gio::Cancellable::NONE, move |result| {
+            let (Some(state), Some(window)) = (weak.upgrade(), window.upgrade()) else {
+                return;
+            };
+            let Some(path) = result.ok().and_then(|folder| folder.path()) else {
+                return;
+            };
+            let index = state.borrow_mut().collections.add(path);
+            name_collections(&state);
+            gio::prelude::ActionGroupExt::change_action_state(
+                &window,
+                "collection",
+                &(index as i32).to_variant(),
+            );
+        });
+}
+
+fn open_external(state: &Shared, parent: &ApplicationWindow) {
+    if !flush_editor(state) {
+        return;
+    }
+    let borrowed = state.borrow();
+    if let Some(path) = borrowed.editor.active_path()
+        && let Err(error) = editor::launch_external(parent, path)
+    {
+        borrowed
+            .editor
+            .message(&format!("Could not open the external editor. {error}"));
+    }
+}
+
+fn save_html(state: &Shared, parent: &ApplicationWindow) {
+    let borrowed = state.borrow();
+    let Some(note) = borrowed
+        .editor
+        .active_path()
+        .and_then(|path| borrowed.store.find_by_path(path))
+    else {
+        return;
+    };
+    let draft = editor::buffer_text(&borrowed.editor.view.buffer());
+    let title = present::title(note);
+    let rendered = preview_model::render(
+        &draft,
+        0,
+        &title,
+        borrowed.store.notes(),
+        &borrowed.folder,
+        true,
+    );
+    let report = Rc::downgrade(state);
+    borrowed
+        .preview
+        .save_html(parent, &title, &rendered, move |error| {
+            if let Some(state) = report.upgrade() {
+                state.borrow().editor.message(error);
+            }
+        });
 }

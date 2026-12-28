@@ -490,6 +490,59 @@ fn needle_matches(needle: &str, folded_title: &str, folded_body: &str) -> bool {
     folded_title.contains(needle) || folded_body.contains(needle)
 }
 
+/// The folded words and phrases a query looks for in text, for
+/// marking matches. Excluded terms and tag words are left out, and a
+/// query that does not parse marks nothing.
+pub fn needles(raw: &str) -> Vec<String> {
+    fn collect(expr: &Expr, out: &mut Vec<String>) {
+        match expr {
+            Expr::Term(needle) | Expr::Phrase(needle) => {
+                if !needle.is_empty() && !out.contains(needle) {
+                    out.push(needle.clone());
+                }
+            }
+            Expr::And(items) | Expr::Or(items) => {
+                for item in items {
+                    collect(item, out);
+                }
+            }
+            Expr::TagWord { .. } | Expr::Not(_) => {}
+        }
+    }
+    let mut out = Vec::new();
+    if let Ok(Some(expr)) = parse(raw) {
+        collect(&expr, &mut out);
+    }
+    out
+}
+
+/// Where any of the needles occur in `text`, as sorted byte ranges
+/// with overlaps joined.
+pub fn find_needles(text: &str, needles: &[String]) -> Vec<std::ops::Range<usize>> {
+    if needles.is_empty() {
+        return Vec::new();
+    }
+    let (folded, offsets) = crate::fold::fold_with_offsets(text);
+    let mut found: Vec<std::ops::Range<usize>> = needles
+        .iter()
+        .filter(|needle| !needle.is_empty())
+        .flat_map(|needle| {
+            folded
+                .match_indices(needle.as_str())
+                .map(|(at, needle)| offsets[at]..offsets[at + needle.len()])
+        })
+        .collect();
+    found.sort_by_key(|range| (range.start, range.end));
+    let mut joined: Vec<std::ops::Range<usize>> = Vec::with_capacity(found.len());
+    for range in found {
+        match joined.last_mut() {
+            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+            _ => joined.push(range),
+        }
+    }
+    joined
+}
+
 /// Match a parsed expression against already-folded fields plus the
 /// note's folded tag titles (row 64's store feeding row 57's tag
 /// words). Pure and naive: the oracle the incremental filter in
@@ -894,5 +947,24 @@ mod tests {
         let e = parse_unwrap("startrek NOT picard");
         assert!(m(&e, "startrek", "kirk and spock"));
         assert!(!m(&e, "startrek", "captain picard logs"));
+    }
+
+    #[test]
+    fn needles_leave_out_tags_and_excluded_terms() {
+        assert_eq!(needles("Café NOT tea #drink"), ["cafe"]);
+        assert_eq!(needles("\"two Words\""), ["two words"]);
+        assert!(needles("(open").is_empty() && needles("").is_empty());
+    }
+
+    #[test]
+    fn matches_map_back_to_accented_text() {
+        let text = "Un café, deux CAFÉS";
+        let found = find_needles(text, &needles("cafe deux"));
+        let words: Vec<_> = found.into_iter().map(|range| &text[range]).collect();
+        assert_eq!(words, ["café", "deux", "CAFÉ"]);
+        assert_eq!(
+            find_needles("aaab", &["aa".into(), "ab".into()]).first(),
+            Some(&(0..4))
+        );
     }
 }

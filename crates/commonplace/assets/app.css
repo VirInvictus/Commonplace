@@ -1,0 +1,85 @@
+/* Commonplace over the vir-gtk base sheet. Percent tokens come from
+   the shared palette; the ones between at signs are this app's own. */
+
+window.commonplace { background-color: %BG_VIEW%; }
+
+/* The bar: one field, set like a line of type. */
+.cp-bar {
+  background-color: %BG_WINDOW%;
+  border-bottom: 1px solid %GRID%;
+  min-height: 48px;
+  padding: 0 8px;
+}
+.cp-bar button {
+  background-color: transparent;
+  border-color: transparent;
+  color: @DIM@;
+  padding: 2px 9px;
+}
+.cp-bar button label { color: inherit; }
+.cp-bar button:hover { color: %FG%; background-color: %BG_RAISED%; }
+.cp-bar button:checked { color: %FG%; background-color: transparent; border-bottom-color: @RUBRIC@; }
+
+entry.cp-field, entry.cp-field:focus-within {
+  background-color: transparent;
+  border: none;
+  outline: none;
+  box-shadow: none;
+  font-family: "@SERIF@", serif;
+  font-size: 19px;
+  min-height: 44px;
+  padding: 0 4px;
+  caret-color: @RUBRIC@;
+}
+entry.cp-field > text > placeholder { font-style: italic; color: @DIM@; }
+entry.cp-field image { color: @DIM@; -gtk-icon-size: 15px; margin-right: 6px; }
+.cp-hint { color: @DIM@; font-size: 12px; }
+
+/* The index: the list of notes. */
+.cp-index, .cp-index listview, .cp-index list { background-color: %BG_WINDOW%; }
+.cp-index-head { padding: 7px 10px 6px 18px; }
+.cp-index-head label { color: @DIM@; font-size: 12px; }
+.cp-index-head button { padding: 0 8px; min-height: 22px; background-color: transparent; border-color: transparent; }
+.cp-index-head button:hover { background-color: %BG_RAISED%; }
+.cp-index-head button:hover label { color: %FG%; }
+
+.cp-index listview > row {
+  padding: 9px 14px 10px 15px;
+  border-left: 3px solid transparent;
+  background-color: transparent;
+  outline: none;
+}
+.cp-index listview > row:hover { background-color: alpha(%BG_RAISED%, 0.55); }
+.cp-index listview > row:selected { background-color: %BG_RAISED%; border-left-color: @RUBRIC@; color: %FG%; }
+.cp-row-title { font-family: "@SERIF@", serif; font-size: 16px; font-weight: 600; color: @TEXT@; }
+.cp-row-date { color: @DIM@; font-size: 11.5px; font-feature-settings: "tnum"; }
+.cp-row-text { color: @DIM@; font-size: 13px; }
+listview > row:selected .cp-row-text { color: alpha(%FG%, 0.82); }
+
+/* The page. */
+textview.cp-page, textview.cp-page text {
+  background-color: %BG_VIEW%;
+  color: @TEXT@;
+  caret-color: @RUBRIC@;
+}
+textview.cp-page { font-family: "@SERIF@", serif; font-size: 18px; }
+textview.cp-page text selection { background-color: alpha(@RUBRIC@, 0.28); color: inherit; }
+.cp-blank-title { font-family: "@SERIF@", serif; font-size: 23px; font-style: italic; color: @DIM@; }
+.cp-blank-text { color: @DIM@; font-size: 13px; }
+.cp-foot { padding: 5px 16px 7px 16px; background-color: %BG_VIEW%; }
+.cp-foot label { color: @DIM@; font-size: 12px; font-feature-settings: "tnum"; }
+.cp-foot label.error { color: %ERR%; }
+
+window.commonplace paned > separator { background-color: %GRID%; min-width: 1px; }
+
+/* Menus and dialogs. */
+button.suggested-action label, button.destructive-action label { color: inherit; }
+entry:focus-within { outline-color: @RUBRIC@; border-color: @RUBRIC@; }
+popover.cp-menu > contents { padding: 6px; }
+popover.cp-menu label.cp-menu-head { color: @DIM@; font-size: 12px; padding: 4px 8px 2px 8px; }
+popover.cp-menu checkbutton { padding: 4px 8px; }
+popover.cp-menu checkbutton:hover { background-color: %BG_RAISED%; }
+popover.menu modelbutton:hover { background-color: %BG_RAISED%; color: %FG%; }
+popover.menu accelerator { color: @DIM@; }
+
+.cp-key { color: @DIM@; }

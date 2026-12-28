@@ -419,6 +419,7 @@ impl Store {
             path: path.to_owned(),
             source,
         })?;
+        self.revision = super::next_revision();
         let note = &mut self.notes[index];
         update_note_body(note, new_body);
         note.created = meta
@@ -726,9 +727,7 @@ impl Store {
         };
 
         // Diff by path: what the fresh scan sees vs what we hold.
-        let mut fresh_paths: Vec<PathBuf> = Vec::with_capacity(outcome.store.len());
         for fresh in outcome.store.notes() {
-            fresh_paths.push(fresh.path.clone());
             match self.index_of(&fresh.path) {
                 None => report.added.push(fresh.path.clone()),
                 Some(i) => {
@@ -740,12 +739,19 @@ impl Store {
             }
         }
         for current in self.notes() {
-            if !fresh_paths.contains(&current.path) {
+            if outcome.store.find_by_path(&current.path).is_none() {
                 report.removed.push(current.path.clone());
             }
         }
 
+        // An event with nothing behind it leaves the revision alone,
+        // so searches keep their running state.
+        if self.notes == outcome.store.notes {
+            return Ok(report);
+        }
+
         // The fresh store is the truth; adopt its arena and folder.
+        self.revision = outcome.store.revision;
         self.notes = outcome.store.notes;
         self.by_path = outcome.store.by_path;
         self.folder = outcome.store.folder;

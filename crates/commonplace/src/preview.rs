@@ -32,6 +32,8 @@ macro_rules! fonts {
     };
 }
 fonts!(
+    "SourceSerif4Variable-Roman.woff2",
+    "SourceSerif4Variable-Italic.woff2",
     "KaTeX_AMS-Regular.woff2",
     "KaTeX_Caligraphic-Bold.woff2",
     "KaTeX_Caligraphic-Regular.woff2",
@@ -80,7 +82,6 @@ struct Page {
 
 pub struct Preview {
     pub pane: gtk4::Box,
-    pub export: gtk4::Button,
     web: webkit6::WebView,
     message: gtk4::Label,
     started: Cell<bool>,
@@ -107,24 +108,17 @@ impl Preview {
             .build();
         web.set_zoom_level(1.0);
         web.connect_decide_policy(|_, decision, kind| decide_navigation(decision, kind));
-        let pane = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
-        let tools = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
-        let export = gtk4::Button::with_label("Save HTML");
-        let settings = gtk4::MenuButton::builder().label("Theme").build();
-        tools.append(&export);
-        tools.append(&settings);
+        let pane = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         let message = gtk4::Label::new(None);
         message.set_wrap(true);
         message.set_xalign(0.0);
         message.set_visible(false);
         pane.append(&web);
-        pane.append(&tools);
         pane.append(&message);
         pane.set_visible(false);
 
         let preview = Rc::new(Self {
             pane,
-            export,
             web,
             message,
             started: Cell::new(false),
@@ -141,7 +135,6 @@ impl Preview {
                 preview.update_page();
             }
         });
-        preview.theme_menu(&settings);
         preview
     }
 
@@ -173,7 +166,6 @@ impl Preview {
     }
 
     pub fn set_page(&self, title: String, identity: String, rendered: Rendered) {
-        self.export.set_sensitive(!identity.is_empty());
         *self.page.borrow_mut() = Some(Page {
             title,
             identity,
@@ -233,12 +225,12 @@ impl Preview {
         parent: &gtk4::ApplicationWindow,
         title: &str,
         rendered: &Rendered,
+        report: impl Fn(&str) + 'static,
     ) {
         let document = export_document(title, &rendered.markup, &self.theme.borrow());
         let filename = commonplace_core::store::derive_filename(title, "html", |_| false);
-        let weak = Rc::downgrade(self);
         gtk4::FileDialog::builder()
-            .title("Save preview as HTML")
+            .title("Save as HTML")
             .initial_name(filename)
             .build()
             .save(Some(parent), gio::Cancellable::NONE, move |result| {
@@ -252,18 +244,26 @@ impl Preview {
                     gio::FileCreateFlags::REPLACE_DESTINATION,
                     gio::Cancellable::NONE,
                 );
-                if let Some(preview) = weak.upgrade() {
-                    match result {
-                        Ok(_) => preview.status("HTML saved."),
-                        Err(error) => preview.status(&format!("Could not save HTML. {error}")),
-                    }
+                match result {
+                    Ok(_) => report(""),
+                    Err(error) => report(&format!("Could not save HTML. {error}")),
                 }
             });
     }
 
-    fn theme_menu(self: &Rc<Self>, settings: &gtk4::MenuButton) {
-        let popover = gtk4::Popover::new();
-        let items = gtk4::Box::new(gtk4::Orientation::Vertical, 5);
+    /// Theme choices beside the page they change.
+    pub fn show_theme(self: &Rc<Self>, parent: &gtk4::ApplicationWindow) {
+        let window = gtk4::Window::builder()
+            .transient_for(parent)
+            .title("Preview theme")
+            .default_width(380)
+            .build();
+        vir_gtk::widgets::close_on_escape(&window);
+        let items = gtk4::Box::new(gtk4::Orientation::Vertical, 8);
+        items.set_margin_top(14);
+        items.set_margin_bottom(14);
+        items.set_margin_start(14);
+        items.set_margin_end(14);
         let file = gtk4::Button::with_label("Import CSS file");
         let template = gtk4::Button::with_label("Import HTML template");
         let url = gtk4::Entry::builder()
@@ -276,8 +276,8 @@ impl Preview {
         items.append(&url);
         items.append(&import);
         items.append(&reset);
-        popover.set_child(Some(&items));
-        settings.set_popover(Some(&popover));
+        window.set_child(Some(&items));
+        window.present();
 
         for (button, asset) in [(file, "active.css"), (template, "active.html")] {
             let weak = Rc::downgrade(self);
@@ -494,17 +494,32 @@ fn inline_script(script: &str) -> String {
     script.replace("</script", "<\\/script")
 }
 
-fn export_document(title: &str, markup: &str, theme: &Theme) -> String {
-    let mut css = String::from(CSS);
-    if markup.contains("data-math-style") {
-        let mut katex_css = KATEX_CSS.to_owned();
-        for (name, data) in FONTS {
-            katex_css = katex_css.replace(
-                &format!("fonts/{name}"),
+/// Put the font files a stylesheet names inside it, so an exported
+/// page reads the same on a machine without them.
+fn embed_fonts(css: &str, wanted: impl Fn(&str) -> bool) -> String {
+    let mut css = css.to_owned();
+    for (name, data) in FONTS {
+        let file = format!("fonts/{name}");
+        if wanted(name) && css.contains(&file) {
+            css = css.replace(
+                &file,
                 &format!("data:font/woff2;base64,{}", glib::base64_encode(data)),
             );
         }
-        css.push_str(&katex_css);
+    }
+    css
+}
+
+fn export_document(title: &str, markup: &str, theme: &Theme) -> String {
+    let mut css = embed_fonts(CSS, |name| {
+        !name.contains("Italic")
+            || ["<em", "<blockquote", "<h4", "<h5", "<h6"]
+                .iter()
+                .any(|tag| markup.contains(tag))
+            || !theme.css.is_empty()
+    });
+    if markup.contains("data-math-style") {
+        css.push_str(&embed_fonts(KATEX_CSS, |_| true));
     }
     css.push_str(&format!("@media (prefers-color-scheme: light) {{ {HIGHLIGHT_LIGHT} }} @media (prefers-color-scheme: dark) {{ {HIGHLIGHT_DARK} }}"));
     css.push_str(&theme.css);
@@ -545,6 +560,7 @@ mod tests {
         assert!(output.contains("<h1>a &lt; b</h1>") && output.contains("#wrapper { color: red }"));
         assert!(output.contains("default-src 'none'") && output.contains("<p>Example</p>"));
         assert!(!output.contains("<script src=") && !output.contains(BASE));
+        assert!(output.contains("data:font/woff2;base64,"));
         assert!(parse_theme_url("file:///tmp/theme.css").is_none());
     }
 }

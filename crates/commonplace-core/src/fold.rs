@@ -548,6 +548,21 @@ pub fn fold(s: &str) -> String {
     out
 }
 
+/// Fold, keeping for each folded byte the byte offset its source
+/// character starts at, plus the end of the text. Lets a match found
+/// in folded text be shown in the original.
+pub fn fold_with_offsets(s: &str) -> (String, Vec<usize>) {
+    let mut out = String::with_capacity(s.len());
+    let mut offsets = Vec::with_capacity(s.len() + 1);
+    let mut buffer = [0u8; 4];
+    for (start, c) in s.char_indices() {
+        out.push_str(&fold(c.encode_utf8(&mut buffer)));
+        offsets.resize(out.len(), start);
+    }
+    offsets.push(s.len());
+    (out, offsets)
+}
+
 /// Combining diacritical marks (the leftovers a lowercase expansion
 /// can leave behind). Only U+0300..U+036F is reachable through
 /// `to_lowercase` here; broader mark families never appear in a
