@@ -182,7 +182,10 @@ impl Rows {
         };
         let title = field(title, "Title");
         title.add_css_class("cp-row-title");
-        let tags = field(&tags.join(", "), "Tags, separated by commas");
+        let tags = field(
+            &commonplace_core::tags::format_tag_list(tags),
+            "Tags, separated by commas",
+        );
         let fields = gtk4::Box::new(gtk4::Orientation::Vertical, 4);
         fields.add_css_class("cp-row-edit");
         fields.append(&title);
@@ -198,7 +201,7 @@ impl Rows {
                 let edited = read.filter(|_| keep).map(|(title, tags)| Edited {
                     path: path.clone(),
                     title: title.text().trim().to_owned(),
-                    tags: tags.text().split(',').map(str::to_owned).collect(),
+                    tags: commonplace_core::tags::parse_tag_list(&tags.text()),
                 });
                 // Leaving the row and pressing Return both end here;
                 // only the first counts.
@@ -369,6 +372,20 @@ fn build_row() -> gtk4::Box {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn row_tags_keep_quoted_commas_beside_plain_tags() {
+        use commonplace_core::tags::{format_tag_list, parse_tag_list};
+
+        let tags = vec!["New York, NY".to_owned(), "travel".to_owned()];
+        let entry = format_tag_list(&tags);
+        assert_eq!(entry, "\"New York, NY\", travel");
+        assert_eq!(parse_tag_list(&entry), tags);
+        assert_eq!(
+            parse_tag_list("reading, 'New York, NY', travel"),
+            ["reading", "New York, NY", "travel"]
+        );
+    }
 
     fn record(name: &str) -> Record {
         Record {

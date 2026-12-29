@@ -1,7 +1,7 @@
 //! The removal sink behind "Move to trash" (spec row 7): the
 //! freedesktop Trash, with enough memory to take the last move back.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -74,6 +74,12 @@ pub struct Discarded {
     pub paths: Vec<PathBuf>,
 }
 
+pub struct RestoreReport {
+    pub restored: Vec<PathBuf>,
+    pub blocked: Vec<(PathBuf, String)>,
+    pub remaining: Discarded,
+}
+
 impl Discarded {
     /// Move one file to the Trash.
     pub fn take(&mut self, path: &Path) -> io::Result<()> {
@@ -116,8 +122,50 @@ impl Discarded {
     /// Put the files back where they were. A file that has taken the
     /// old place meanwhile is never overwritten.
     pub fn restore(self) -> io::Result<Vec<PathBuf>> {
-        restore_all(self.items).map_err(io::Error::other)?;
-        Ok(self.paths)
+        let report = self.restore_available();
+        if let Some((path, reason)) = report.blocked.first() {
+            Err(io::Error::other(format!("{}: {reason}", path.display())))
+        } else {
+            Ok(report.restored)
+        }
+    }
+
+    /// Try each recorded file independently and keep failed receipts for another try.
+    pub fn restore_available(self) -> RestoreReport {
+        let mut receipts: HashMap<_, _> = self
+            .items
+            .into_iter()
+            .map(|item| (item.original_path(), item))
+            .collect();
+        let mut report = RestoreReport {
+            restored: Vec::new(),
+            blocked: Vec::new(),
+            remaining: Self::default(),
+        };
+        for path in self.paths {
+            let Some(item) = receipts.remove(&path) else {
+                report
+                    .blocked
+                    .push((path, "Its Trash receipt could not be found.".into()));
+                continue;
+            };
+            match restore_all([item.clone()]) {
+                Ok(()) => report.restored.push(path),
+                Err(error) => {
+                    let reason = match error {
+                        trash::Error::RestoreCollision { .. } => {
+                            "Its original path is occupied.".into()
+                        }
+                        trash::Error::FileSystem { source, .. } => source.to_string(),
+                        other => other.to_string(),
+                    };
+                    report.remaining.paths.push(path.clone());
+                    report.remaining.items.push(item);
+                    report.blocked.push((path, reason));
+                }
+            }
+        }
+        report
     }
 }
 

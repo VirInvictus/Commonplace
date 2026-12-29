@@ -68,6 +68,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.14.4" date="2026-12-29">
+      <description>
+        <p>Restore available notes from the Trash, keep collection and tag edits intact, and update the keyboard reference.</p>
+      </description>
+    </release>
     <release version="0.14.3" date="2026-12-29">
       <description>
         <p>Bound file imports and transclusions, keep previews responsive, and handle single-appearance themes.</p>

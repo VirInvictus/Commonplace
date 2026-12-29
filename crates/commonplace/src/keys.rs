@@ -9,6 +9,8 @@ const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl L", "Go to the field"),
             ("Return", "Edit the match, or create a note"),
             ("Up  Down", "Move through the list"),
+            ("Ctrl Up  Down", "Go to the first or last note"),
+            ("Ctrl U", "Clear the search field"),
             ("Tab", "Go to the page"),
             ("Esc", "Clear and start over"),
             ("Ctrl D", "Deselect, keep the search"),
@@ -18,7 +20,9 @@ const KEYS: &[(&str, &[(&str, &str)])] = &[
     (
         "Write",
         &[
+            ("Ctrl Z  Ctrl Shift Z", "Undo or redo an edit"),
             ("Ctrl B  I  Y", "Bold, italic, struck out"),
+            ("F6  F7", "Insert or jump to a reference link or footnote"),
             ("Ctrl Alt K", "Make a link"),
             ("Ctrl Shift L", "Link to another note"),
             ("Ctrl Return or Ctrl click", "Follow a link"),
@@ -35,7 +39,7 @@ const KEYS: &[(&str, &[(&str, &str)])] = &[
     (
         "Organize",
         &[
-            ("Ctrl R", "Rename in the list"),
+            ("Ctrl R or F2", "Rename in the list"),
             ("Ctrl Shift T", "Add tags"),
             ("Ctrl Shift U", "Save a web page as a note"),
             ("Ctrl Shift I", "Import notes"),
@@ -49,7 +53,7 @@ const KEYS: &[(&str, &[(&str, &str)])] = &[
     (
         "Window",
         &[
-            ("F9", "Tags and bookmarks"),
+            ("F9 or Ctrl 0", "Tags and bookmarks"),
             ("Ctrl ,", "Preferences"),
             ("Ctrl Alt P", "Live preview"),
             ("Ctrl Shift K", "Word count"),
@@ -89,11 +93,16 @@ pub fn show(parent: &gtk4::ApplicationWindow) {
             line += 1;
         }
     }
+    let scroll = gtk4::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .max_content_height(780)
+        .propagate_natural_height(true)
+        .child(&grid)
+        .build();
     let window = gtk4::Window::builder()
         .transient_for(parent)
         .title("Keyboard shortcuts")
-        .resizable(false)
-        .child(&grid)
+        .child(&scroll)
         .build();
     window.add_css_class("commonplace");
     vir_gtk::widgets::close_on_escape(&window);

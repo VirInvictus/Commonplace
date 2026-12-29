@@ -453,9 +453,12 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
         let controller = EventControllerKey::new();
         controller.set_propagation_phase(PropagationPhase::Capture);
         controller.connect_key_pressed(move |_, key, _code, modifier| {
+            if modifier.contains(gdk::ModifierType::ALT_MASK) {
+                return glib::Propagation::Proceed;
+            }
             let shift = modifier.contains(gdk::ModifierType::SHIFT_MASK);
             let ctrl = modifier.contains(gdk::ModifierType::CONTROL_MASK);
-            let handled = match (key, ctrl) {
+            let handled = match (key.to_lower(), ctrl) {
                 (Key::Return | Key::KP_Enter, false) if !shift => {
                     sync_search_text(&state);
                     // Return means one note. With several selected it
@@ -501,7 +504,7 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
                     apply_actions(&state, actions);
                     true
                 }
-                (Key::u, true) => {
+                (Key::u, true) if !shift => {
                     let actions = state.borrow_mut().field.on_delete_to_start();
                     apply_actions(&state, actions);
                     true
@@ -602,7 +605,7 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
             }
             let plain =
                 !mods.intersects(gdk::ModifierType::ALT_MASK | gdk::ModifierType::SHIFT_MASK);
-            if plain && mods.contains(gdk::ModifierType::CONTROL_MASK) && key == Key::l {
+            if plain && mods.contains(gdk::ModifierType::CONTROL_MASK) && key.to_lower() == Key::l {
                 let search = state.borrow().search.clone();
                 search.grab_focus();
                 search.select_region(0, -1);
@@ -641,8 +644,9 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
         let controller = EventControllerKey::new();
         controller.set_propagation_phase(PropagationPhase::Capture);
         controller.connect_key_pressed(move |_, key, _, modifier| {
-            let ctrl = modifier.contains(gdk::ModifierType::CONTROL_MASK);
-            if ctrl || state.borrow().rows.is_editing() {
+            let shortcut =
+                modifier.intersects(gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::ALT_MASK);
+            if shortcut || state.borrow().rows.is_editing() {
                 return glib::signal::Propagation::Proceed;
             }
             let Some(ch) = key.to_unicode() else {
@@ -1947,8 +1951,16 @@ fn install_actions(
         state.borrow().sort.reverse.to_variant(),
         std::boxed::Box::new(|state, value| {
             let descending: bool = value.get().unwrap_or(true);
-            state.borrow_mut().sort.reverse = descending;
-            remember(state, "descending", Some(descending.to_string()));
+            let usual = {
+                let mut borrowed = state.borrow_mut();
+                borrowed.sort.reverse = descending;
+                borrowed.sort.column != SortColumn::Title
+            };
+            remember(
+                state,
+                "descending",
+                (descending != usual).then(|| descending.to_string()),
+            );
             populate(state);
             true
         }),
@@ -1971,9 +1983,22 @@ fn install_actions(
             // Each column starts in the order people read it: newest
             // first for dates, A to Z for titles.
             let newest_first = column != SortColumn::Title;
-            state.borrow_mut().sort.column = column;
-            remember(state, "sort", value.str().map(str::to_owned));
-            descending.change_state(&newest_first.to_variant());
+            {
+                let mut borrowed = state.borrow_mut();
+                borrowed.sort = SortOptions {
+                    column,
+                    reverse: newest_first,
+                };
+                borrowed.config.set_extra("descending", None);
+            }
+            descending.set_state(&newest_first.to_variant());
+            remember(
+                state,
+                "sort",
+                (column != SortColumn::DateModified)
+                    .then(|| value.str().unwrap_or_default().to_owned()),
+            );
+            populate(state);
             true
         }),
     );
@@ -1995,7 +2020,7 @@ fn install_actions(
         std::boxed::Box::new(|state, value| {
             let shown: bool = value.get().unwrap_or(false);
             state.borrow().shelf.root.set_visible(shown);
-            remember(state, SHELF_KEY, Some(shown.to_string()));
+            remember(state, SHELF_KEY, shown.then(|| shown.to_string()));
             describe(state);
             true
         }),

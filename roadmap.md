@@ -781,6 +781,7 @@ last three batches into five and added the design pass that leads them.
 | v0.14.1 | - | Confirmed web imports from links and one-line note titles (#27, #33) (shipped 2026-12-29) |
 | v0.14.2 | - | Store, metadata, title and tag matching, and settings fixes (#26, #28, #37, #38) (shipped 2026-12-29) |
 | v0.14.3 | - | Preview, import, theme, and export hardening (#29, #31, #32, #40, #43, #49) (shipped 2026-12-29) |
+| v0.14.4 | - | Trash recovery, collection settings, tag editing, and keyboard fixes (#30, #35, #39, #41, #44) (shipped 2026-12-29) |
 | v1.0.0 | 24 | the parity audit and the contract-is-the-promise release; **M3** |
 
 Two flow facts already settled by the engine arc: tags and GitHub

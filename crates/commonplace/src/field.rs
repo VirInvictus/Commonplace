@@ -428,6 +428,10 @@ impl FieldModel {
                 select: None,
             },
             Action::Refilter,
+            Action::SaveRestore {
+                query: String::new(),
+                path: self.current.clone(),
+            },
         ]
     }
 
@@ -891,6 +895,9 @@ mod tests {
         let actions = model.on_delete_to_start();
         assert_eq!(model.text(), "");
         assert!(actions.contains(&Action::Refilter));
+        assert!(actions.iter().any(|action| {
+            matches!(action, Action::SaveRestore { query, .. } if query.is_empty())
+        }));
     }
 
     #[test]

@@ -367,12 +367,16 @@ fn count_tags(state: &Shared) {
 /// Show the tags of the selection under the page.
 pub(super) fn show_tags(state: &Shared) {
     let borrowed = state.borrow();
-    let tags: Vec<Vec<String>> = selected_paths(&borrowed.selection)
-        .iter()
-        .filter_map(|path| borrowed.store.find_by_path(path))
-        .map(note_tags)
-        .collect();
-    borrowed.editor.tags.show(chips(&tags), tags.len());
+    let (paths, tags): (Vec<_>, Vec<_>) = selected_paths(&borrowed.selection)
+        .into_iter()
+        .filter_map(|path| {
+            borrowed
+                .store
+                .find_by_path(&path)
+                .map(|note| (path, note_tags(note)))
+        })
+        .unzip();
+    borrowed.editor.tags.show(chips(&tags), paths);
 }
 
 /// Show what links to the open note.
@@ -760,18 +764,33 @@ pub(super) fn undo_discard(state: &Shared) {
     let Some(gone) = state.borrow_mut().discarded.take() else {
         return;
     };
-    match gone.restore() {
-        Ok(paths) => {
-            reconcile_and_populate(state);
-            state.borrow().editor.message("");
-            if let Some(path) = paths.first() {
-                open_note(state, path, "");
-            }
-        }
-        Err(error) => state.borrow().editor.message(&format!(
-            "Could not put it back. It is still in the trash. {error}"
-        )),
+    let report = gone.restore_available();
+    let can_retry = report.remaining.can_restore();
+    state.borrow_mut().discarded = can_retry.then_some(report.remaining);
+    if let Some(path) = report.restored.first() {
+        reconcile_and_populate(state);
+        open_note(state, path, "");
     }
+    let editor = state.borrow();
+    if report.blocked.is_empty() {
+        editor.editor.message("");
+        return;
+    }
+    let mut message = String::new();
+    if !report.restored.is_empty() {
+        let returned = report
+            .restored
+            .iter()
+            .map(|path| path.file_name().unwrap_or_default().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join(", ");
+        message.push_str(&format!("Restored {returned}. "));
+    }
+    for (path, reason) in report.blocked {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        message.push_str(&format!("Could not restore {name}. {reason} "));
+    }
+    editor.editor.problem(message.trim_end(), can_retry);
 }
 
 #[cfg(test)]

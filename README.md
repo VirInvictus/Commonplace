@@ -180,10 +180,12 @@ the selection, and a right-click on a note lists them.
   suggestion, Return or a comma keeps what you typed. They are saved
   as a `Tags:` line at the top of the note. `#tags` in the text count
   too, and removing one there drops only its `#`.
-- **Rename** with Ctrl+R or F2, in the note's row. Links in other
-  notes follow. You see which ones before anything changes.
+- **Rename** with Ctrl+R or F2, in the note's row. Quote tags that
+  contain commas. Links in other notes follow, and you see which ones
+  before anything changes.
 - **Move to the Trash** with Delete in the list or Ctrl+Shift+Backspace
-  anywhere. **Undo** puts the notes back.
+  anywhere. **Undo** puts available notes back. If a note's original
+  path is occupied, clear that path and use **Undo** again.
 
 F9 shows the shelf, with bookmarks, saved searches, and all tags.
 Ctrl+Shift+D bookmarks the open note with the search that found it, and
@@ -240,8 +242,9 @@ Ctrl+comma opens Preferences. Every change shows at once.
   choice, a theme for each, the face, size, line height, and the
   number of letters in a line. The preview uses the same settings.
 - **Notes** has the main folder, title completion, whole-name tag
-  matching, what Return does in the list, the other editor's command,
-  and whether saved web pages keep only the article.
+  matching, what Return does in the list, and whether saved web pages
+  keep only the article. The other editor's command appears here on
+  native installs. In Flatpak, the desktop chooses the editor.
 - **Writing** has paired brackets, list continuation, indentation, and
   which marks the bold, slant, and list keys type.
 

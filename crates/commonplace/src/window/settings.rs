@@ -388,22 +388,29 @@ fn notes_pane(state: &Shared) -> Pane {
     );
 
     pane.heading("Other programs");
-    let editor = Entry::builder()
-        .text(&prefs.editor)
-        .placeholder_text(std::env::var("EDITOR").unwrap_or_else(|_| "Ask each time".into()))
-        .width_chars(20)
-        .build();
-    let weak = pane.state.clone();
-    editor.connect_changed(move |editor| {
-        if let Some(state) = weak.upgrade() {
-            change(&state, |prefs| prefs.editor = editor.text().trim().into());
-        }
-    });
-    pane.row(
-        "Another _editor",
-        "The command for Open in another editor.",
-        &editor,
-    );
+    if !crate::sandboxed() {
+        let editor = Entry::builder()
+            .text(&prefs.editor)
+            .placeholder_text(
+                std::env::var("EDITOR")
+                    .ok()
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or_else(|| "Ask each time".into()),
+            )
+            .width_chars(20)
+            .build();
+        let weak = pane.state.clone();
+        editor.connect_changed(move |editor| {
+            if let Some(state) = weak.upgrade() {
+                change(&state, |prefs| prefs.editor = editor.text().trim().into());
+            }
+        });
+        pane.row(
+            "Another _editor",
+            "The command for Open in another editor.",
+            &editor,
+        );
+    }
     pane.switch(
         "Keep only the _article",
         "Leave menus and small print out of saved web pages.",
@@ -528,25 +535,22 @@ fn tell(window: &Window, what: &str, why: &str) {
 
 /// Make another folder the main one. The old folder stays as it is.
 pub(super) fn move_home(state: &Shared, path: &std::path::Path) -> bool {
-    let before = {
+    let (before, old_folder) = {
         let mut borrowed = state.borrow_mut();
-        let home = &mut borrowed.collections.entries[0];
-        std::mem::replace(&mut home.folder, path.to_owned())
+        let before = borrowed.collections.move_home(path);
+        let old_folder = borrowed
+            .config
+            .notes_dir
+            .replace(path.to_string_lossy().into_owned());
+        (before, old_folder)
     };
     if !load_folder(state, 0) {
-        state.borrow_mut().collections.entries[0].folder = before;
+        let mut borrowed = state.borrow_mut();
+        let home = &mut borrowed.collections.entries[0];
+        (home.folder, home.name) = before;
+        borrowed.config.notes_dir = old_folder;
         return false;
     }
-    {
-        let mut borrowed = state.borrow_mut();
-        borrowed.config.notes_dir = Some(path.to_string_lossy().into_owned());
-        let home = &mut borrowed.collections.entries[0];
-        home.name = path.file_name().map_or_else(
-            || path.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
-    }
     super::name_collections(state);
-    super::notes::save_config(state);
     true
 }

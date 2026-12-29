@@ -103,14 +103,13 @@ pub fn inline_tags(body: &str) -> Vec<String> {
         .collect()
 }
 
-/// One tag as a person typed it: no `#`, no commas, single spaces.
+/// One tag as a person typed it, without its leading `#`.
 fn clean_tag(tag: &str) -> String {
-    tag.trim()
-        .trim_start_matches('#')
-        .replace(',', " ")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+    let tag = tag.trim().trim_start_matches('#');
+    if tag.chars().all(|ch| ch == ',' || ch.is_whitespace()) {
+        return String::new();
+    }
+    tag.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A body with tags added and removed. New tags go into the `Tags:`
@@ -176,6 +175,22 @@ fn list_value(tag: &str) -> String {
     }
 }
 
+/// Parse an editable comma-separated tag list, including quoted commas.
+pub fn parse_tag_list(text: &str) -> Vec<String> {
+    metadata::split_list(text, ",")
+        .into_iter()
+        .filter(|tag| !tag.trim().is_empty())
+        .collect()
+}
+
+/// Format tags for editing without losing the boundaries between them.
+pub fn format_tag_list(tags: &[String]) -> String {
+    tags.iter()
+        .map(|tag| list_value(tag))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// A metadata block with its `Tags:` value replaced.
 fn write_tags(block: &str, tags: &[String], body: &str) -> String {
     let first = body.split_inclusive('\n').next().unwrap_or_default();
@@ -184,7 +199,12 @@ fn write_tags(block: &str, tags: &[String], body: &str) -> String {
     } else {
         "\n"
     };
-    let value = tags.join(", ");
+    let comma = tags.iter().any(|tag| tag.contains(','));
+    let value = if comma {
+        format!("[{}]", format_tag_list(tags))
+    } else {
+        tags.join(", ")
+    };
     if block.is_empty() {
         return format!("Tags: {value}{newline}{newline}");
     }
@@ -209,9 +229,8 @@ fn write_tags(block: &str, tags: &[String], body: &str) -> String {
                 .unwrap_or(end);
             let (key, old) = lines[at].split_once(':').expect("a key line has a colon");
             // Only a list can hold a value with a comma in it.
-            let line = if old.trim().starts_with('[') || tags.iter().any(|tag| tag.contains(',')) {
-                let values: Vec<String> = tags.iter().map(|tag| list_value(tag)).collect();
-                format!("{key}: [{}]{newline}", values.join(", "))
+            let line = if old.trim().starts_with('[') && !comma {
+                format!("{key}: [{}]{newline}", format_tag_list(tags))
             } else {
                 format!("{key}: {value}{newline}")
             };
@@ -329,6 +348,15 @@ impl crate::store::Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_comma_inside_one_tag_survives_reloading_the_note() {
+        let body = edit_tags("A note\n", &["New York, NY".into()], &[]);
+        assert_eq!(
+            metadata::parse_metadata(&body).metadata.tags(),
+            ["New York, NY"]
+        );
+    }
     use crate::note::{NoteBody, NoteTitle};
     use std::path::PathBuf;
     use std::time::SystemTime;

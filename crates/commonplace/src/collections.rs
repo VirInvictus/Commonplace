@@ -63,6 +63,15 @@ impl Collections {
         Self { entries, active }
     }
 
+    /// A replacement home folder starts with its own name.
+    pub fn move_home(&mut self, folder: &Path) -> (PathBuf, String) {
+        let home = &mut self.entries[0];
+        (
+            std::mem::replace(&mut home.folder, folder.to_owned()),
+            std::mem::replace(&mut home.name, folder_name(folder)),
+        )
+    }
+
     pub fn current(&self) -> &Collection {
         &self.entries[self.active]
     }
@@ -109,10 +118,7 @@ impl Collections {
 
 impl Collection {
     fn defaults(id: u64, folder: PathBuf) -> Self {
-        let name = folder.file_name().map_or_else(
-            || folder.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
+        let name = folder_name(&folder);
         let options = CollectionOptions::recursive(PLAIN_TEXT_EXTENSIONS, DEFAULT_EXTENSION)
             .expect("standard collection extensions are valid");
         Self {
@@ -122,6 +128,13 @@ impl Collection {
             options,
         }
     }
+}
+
+fn folder_name(folder: &Path) -> String {
+    folder.file_name().map_or_else(
+        || folder.display().to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    )
 }
 
 fn key(id: u64, field: &str) -> String {
@@ -154,6 +167,34 @@ fn equivalent_folder(left: &Path, right: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_replacement_main_folder_keeps_its_name_on_reload() {
+        let root =
+            std::env::temp_dir().join(format!("commonplace-home-name-{}", std::process::id()));
+        let old_folder = root.join("OldNotes");
+        let new_folder = root.join("NewNotes");
+        let config_path = root.join("config.toml");
+        let mut config = Config {
+            notes_dir: Some(old_folder.display().to_string()),
+            ..Config::default()
+        };
+        config.set_extra("collection-0-name", Some("Old notes label".into()));
+        let mut collections = Collections::from_config(&config);
+        let before = collections.move_home(&new_folder);
+        assert_eq!(before, (old_folder, "Old notes label".into()));
+        config.notes_dir = Some(new_folder.display().to_string());
+        collections.write(&mut config);
+        config.save(&config_path).unwrap();
+
+        let reloaded = Config::load(&config_path).unwrap();
+        assert_eq!(reloaded.extra("collection-0-name"), Some("NewNotes"));
+        let collections = Collections::from_config(&reloaded);
+        assert_eq!(collections.current().folder, new_folder);
+        assert_eq!(collections.current().name, "NewNotes");
+        std::fs::remove_file(config_path).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
     use commonplace_core::config::{parse_config, write_config};
 
     #[test]

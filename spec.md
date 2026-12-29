@@ -234,9 +234,11 @@ and the preview.
 - Open drafts are saved first. A failed save stops the command.
 - Ctrl+R or F2 edits the title and tags in the row. Return in the list
   opens the page, or edits the row when `return_renames` is `true` in
-  the configuration.
+  the configuration. Row editing keeps quoted commas inside their
+  tags. Changing the selected notes clears unfinished tag entry.
 - Delete in the list moves notes to the Trash. Backspace, which NV
-  also used, goes to the search field instead.
+  also used, goes to the search field instead. Undo restores each note
+  whose path is free and retains the blocked receipts for another try.
 - Bookmarks pair a note with the search that found it. They are the
   top-level keys `bookmark-N-note` and `bookmark-N-search`, follow a
   rename, and are hidden while their note is missing. `shelf` keeps the
@@ -293,6 +295,9 @@ creates nothing before that. A folder that was chosen and has gone is
 never made again, since it may be on a drive that is not connected.
 
 ### App collections
+
+Replacing the main folder saves the new folder and its basename
+together. A failed load keeps the previous folder and name.
 
 The app scans the active folder and its visible subfolders using
 that collection's extension settings. A relative slash title

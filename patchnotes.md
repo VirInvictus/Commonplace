@@ -2,6 +2,22 @@
 
 Newest first.
 
+## v0.14.4 (2026-12-29): Restore trashed notes and keep desktop settings in sync
+
+- Restore each available note when undoing a move to the Trash.
+  Occupied paths are left alone, and Undo can retry the blocked notes
+  after the path is free. (#30)
+- Save a new main notes folder with its own name when it is chosen
+  from Preferences or the welcome screen. (#35)
+- Keep quoted commas in tags when editing a note in the list. Clear
+  unfinished tag text when the selected notes change. (#39)
+- Make Ctrl+L and Ctrl+U work with Caps Lock on, keep Alt shortcuts
+  out of the search field, and save the cleared search. Leave the
+  default sort, direction, and shelf visibility out of settings. (#41)
+- Complete the keyboard reference. In Flatpak, opening another editor
+  goes through the desktop, so Preferences leaves out the command
+  field. A blank EDITOR shows “Ask each time” on the host. (#44)
+
 ## v0.14.3 (2026-12-29): Bound imports and keep previews responsive
 
 - Fill preview template slots once. A note title or stylesheet can

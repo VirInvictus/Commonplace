@@ -172,6 +172,7 @@ fn remember(folder: &Path) -> Result<(), String> {
     let before = config.clone();
     config.notes_dir = Some(folder.to_string_lossy().into_owned());
     let mut collections = Collections::from_config(&config);
+    collections.move_home(folder);
     collections.active = 0;
     collections.write(&mut config);
     config

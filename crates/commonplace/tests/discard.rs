@@ -34,11 +34,25 @@ fn a_note_goes_to_the_trash_and_comes_back() {
     assert_eq!(fs::read_to_string(&two).unwrap(), "second");
 
     // A new note in the old place is never written over.
+    let three = notes.join("Three.md");
+    fs::write(&three, "third").unwrap();
     let mut gone = Discarded::default();
-    gone.take(&one).unwrap();
-    fs::write(&one, "newer").unwrap();
-    assert!(gone.restore().is_err());
-    assert_eq!(fs::read_to_string(&one).unwrap(), "newer");
+    for path in [&one, &two, &three] {
+        gone.take(path).unwrap();
+    }
+    fs::write(&two, "newer").unwrap();
+    let result = gone.restore_available();
+    assert_eq!(result.restored, [one.clone(), three.clone()]);
+    assert_eq!(result.blocked[0].0, two);
+    assert!(result.remaining.can_restore());
+    assert_eq!(fs::read_to_string(&two).unwrap(), "newer");
+    assert_eq!(fs::read_to_string(&three).unwrap(), "third");
+    fs::remove_file(&two).unwrap();
+    assert_eq!(
+        result.remaining.restore().unwrap(),
+        std::slice::from_ref(&two)
+    );
+    assert_eq!(fs::read_to_string(&two).unwrap(), "second");
 
     fs::remove_dir_all(&root).unwrap();
 }

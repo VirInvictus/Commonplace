@@ -3,6 +3,7 @@
 //! of the selected notes carry is faint, and a click gives it to all.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use commonplace_core::fold::fold;
@@ -59,6 +60,7 @@ pub struct TagLine {
     pub entry: gtk4::Entry,
     chips: gtk4::Box,
     shown: RefCell<(Vec<Chip>, usize)>,
+    selection: RefCell<Vec<PathBuf>>,
     known: Rc<RefCell<Vec<String>>>,
     ask: Rc<dyn Fn(Ask)>,
 }
@@ -95,6 +97,7 @@ impl TagLine {
             entry,
             chips,
             shown: RefCell::default(),
+            selection: RefCell::default(),
             known,
             ask,
         }
@@ -105,7 +108,12 @@ impl TagLine {
     }
 
     /// Show the tags of `total` notes; none hides the line.
-    pub fn show(&self, chips: Vec<Chip>, total: usize) {
+    pub fn show(&self, chips: Vec<Chip>, paths: Vec<PathBuf>) {
+        let total = paths.len();
+        if *self.selection.borrow() != paths {
+            *self.selection.borrow_mut() = paths;
+            self.entry.set_text("");
+        }
         self.root.set_visible(total > 0);
         let wanted = (chips, total);
         if *self.shown.borrow() == wanted {

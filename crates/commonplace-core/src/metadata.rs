@@ -74,7 +74,7 @@ fn unquoted(text: &str) -> String {
 }
 
 /// The values of a YAML list. A quoted one may hold the separator.
-fn split_list(mut rest: &str, separator: &str) -> Vec<String> {
+pub(crate) fn split_list(mut rest: &str, separator: &str) -> Vec<String> {
     let mut values = Vec::new();
     loop {
         let quoted = quoted_value(rest.trim_start()).filter(|(_, after)| {
