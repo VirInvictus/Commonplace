@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::Store;
-use crate::fold::fold;
 use crate::links::{LinkTarget, LinkTargets, rewrite_matching_links, wiki_links};
 use crate::note::{Note, NoteBody, NoteTitle};
 
@@ -410,16 +409,20 @@ impl Store {
             .map(|note| note.body.as_str().to_owned())
             .collect();
         for incoming in notes {
-            let text = NoteBody::of(&incoming.text);
+            let text =
+                NoteBody::from_utf8(incoming.text.as_bytes()).expect("imported text is UTF-8");
             if held.contains(text.as_str()) {
                 report.held += 1;
                 continue;
             }
-            let title = incoming.name.unwrap_or_else(|| {
-                let mut note = build_note(PathBuf::new(), &text);
-                update_note_body(&mut note, text.as_str());
-                note.display_title().to_owned()
-            });
+            let title = incoming
+                .name
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| {
+                    let (title, title_override, _) =
+                        super::title_fields(text.as_str(), Path::new(""));
+                    title_override.unwrap_or_else(|| title.as_str().to_owned())
+                });
             let extension = incoming
                 .extension
                 .filter(|extension| self.options.admits(std::ffi::OsStr::new(extension)))
@@ -435,9 +438,7 @@ impl Store {
             match written {
                 Ok(path) => {
                     held.insert(text.as_str().to_owned());
-                    let mut note = build_note(path.clone(), &text);
-                    update_note_body(&mut note, text.as_str());
-                    self.notes.push(note);
+                    self.notes.push(build_note(path.clone(), &text));
                     report.added.push(path);
                 }
                 Err(error) => report.failed.push(error),
@@ -595,13 +596,7 @@ impl Store {
 
 fn update_note_body(note: &mut Note, body: &str) {
     note.body = NoteBody::of(body);
-    note.title = NoteTitle::of_note(body, &note.path);
-    note.title_override = crate::metadata::parse_metadata(body)
-        .metadata
-        .title()
-        .map(|title| title.trim().to_owned())
-        .filter(|title| !title.is_empty());
-    note.folded_title = fold(note.display_title()).into_boxed_str();
+    (note.title, note.title_override, note.folded_title) = super::title_fields(body, &note.path);
 }
 
 /// Take turns with other Commonplace saves in this folder, through an
@@ -609,10 +604,21 @@ fn update_note_body(note: &mut Note, body: &str) {
 /// filesystem without locks, or a holder that will not let go, does
 /// not stop a save: the snapshot check still stands.
 pub(crate) fn take_turn(folder: &Path) -> Option<fs::File> {
+    lock_directory(folder, fs::File::try_lock)
+}
+
+pub(super) fn take_read_turn(folder: &Path) -> Option<fs::File> {
+    lock_directory(folder, fs::File::try_lock_shared)
+}
+
+fn lock_directory(
+    folder: &Path,
+    try_lock: fn(&fs::File) -> Result<(), fs::TryLockError>,
+) -> Option<fs::File> {
     let folder = fs::File::open(folder).ok()?;
     let started = std::time::Instant::now();
     loop {
-        match folder.try_lock() {
+        match try_lock(&folder) {
             Ok(()) => return Some(folder),
             Err(fs::TryLockError::WouldBlock) if started.elapsed() < TURN_WAIT => {
                 std::thread::sleep(std::time::Duration::from_millis(1));
@@ -703,18 +709,23 @@ pub(crate) fn stems_of(directory: &Path, extension: &str) -> Vec<String> {
         .collect()
 }
 
+pub(crate) fn parent_folder(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+}
+
 /// Replace a file that is not a note in one step, where it really
 /// lives. A folder that takes no new file, or a file that is a mount
 /// of its own, gets a plain write.
 pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let target = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let replaced =
-        StagedNote::new(target.parent().unwrap_or(Path::new(".")), bytes).and_then(|staged| {
-            if target.exists() {
-                staged.keep_mode(&target)?;
-            }
-            fs::rename(&staged.path, &target)
-        });
+    let replaced = StagedNote::new(parent_folder(&target), bytes).and_then(|staged| {
+        if target.exists() {
+            staged.keep_mode(&target)?;
+        }
+        fs::rename(&staged.path, &target)
+    });
     replaced.or_else(|error| match error.kind() {
         io::ErrorKind::PermissionDenied | io::ErrorKind::ResourceBusy => fs::write(&target, bytes),
         _ => Err(error),
@@ -864,8 +875,9 @@ fn rewrite_title_in_content(content: &str, new_title: &str) -> String {
     }
     let mut rebuilt = String::with_capacity(content.len() + new_title.len());
     // Replace the existing Title line's value in place.
-    for line in block.lines_inclusive() {
-        if is_open_fence(line) || line.trim().is_empty() {
+    for line in block.split_inclusive('\n') {
+        if crate::metadata::is_fence(line.trim_end_matches(['\r', '\n'])) || line.trim().is_empty()
+        {
             rebuilt.push_str(line);
             continue;
         }
@@ -873,7 +885,13 @@ fn rewrite_title_in_content(content: &str, new_title: &str) -> String {
             && crate::metadata::normalize_key(key) == "title"
         {
             // Keep the line's own terminator: CRLF stays CRLF.
-            let terminator = if line.ends_with("\r\n") { "\r\n" } else { "\n" };
+            let terminator = if line.ends_with("\r\n") {
+                "\r\n"
+            } else if line.ends_with('\n') {
+                "\n"
+            } else {
+                ""
+            };
             rebuilt.push_str(&format!("{key}: {new_title}{terminator}"));
             continue;
         }
@@ -886,34 +904,17 @@ fn rewrite_title_in_content(content: &str, new_title: &str) -> String {
 /// else at the very start.
 fn insert_title_key(block: &str, new_title: &str) -> String {
     let fence = block.split_inclusive('\n').next().unwrap_or_default();
-    let at = if is_open_fence(fence) { fence.len() } else { 0 };
-    format!("{}Title: {new_title}\n{}", &block[..at], &block[at..])
-}
-
-/// The line, including its terminating newline if it had one.
-trait LinesInclusive {
-    fn lines_inclusive(&self) -> Vec<&str>;
-}
-impl LinesInclusive for str {
-    fn lines_inclusive(&self) -> Vec<&str> {
-        let mut out = Vec::new();
-        let mut start = 0;
-        for (i, b) in self.bytes().enumerate() {
-            if b == b'\n' {
-                out.push(&self[start..=i]);
-                start = i + 1;
-            }
-        }
-        if start < self.len() {
-            out.push(&self[start..]);
-        }
-        out
-    }
-}
-
-fn is_open_fence(line: &str) -> bool {
-    let trimmed = line.trim_end_matches('\n');
-    trimmed.len() >= 3 && trimmed.chars().all(|c| c == '-')
+    let at = if crate::metadata::is_fence(fence.trim_end_matches(['\r', '\n'])) {
+        fence.len()
+    } else {
+        0
+    };
+    let ending = if fence.ends_with("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    format!("{}Title: {new_title}{ending}{}", &block[..at], &block[at..])
 }
 
 struct StagedNote {
@@ -1016,13 +1017,13 @@ fn publish_new_note(temp: &Path, path: &Path) -> io::Result<()> {
 /// Build an in-memory `Note` from a file on disk: the shared tail of
 /// load and create.
 fn build_note(path: PathBuf, body: &NoteBody) -> Note {
-    let title = NoteTitle::of_note(body.as_str(), &path);
+    let (title, title_override, folded_title) = super::title_fields(body.as_str(), &path);
     let meta = fs::metadata(&path).ok();
     let now = SystemTime::UNIX_EPOCH;
     Note {
         path,
-        title_override: None,
-        folded_title: fold(title.as_str()).into_boxed_str(),
+        title_override,
+        folded_title,
         title,
         body: body.clone(),
         created: meta.as_ref().and_then(|m| m.created().ok()).unwrap_or(now),
@@ -1074,7 +1075,38 @@ impl Store {
     /// `created` stays stable across such renames. The inotify layer
     /// (Phase 10) calls this as its fallback truth.
     pub fn reconcile(&mut self, folder: &Path) -> Result<ReconcileReport, super::StoreError> {
-        let outcome = crate::store::load_collection(folder, self.options.clone())?;
+        let mut outcome = crate::store::load_collection(folder, self.options.clone())?;
+        if folder == self.folder {
+            // An external atomic replacement can leave a live path out of
+            // a directory walk. Check previously admitted files by name.
+            let mut recovered = Vec::new();
+            for note in &self.notes {
+                let path = &note.path;
+                if outcome.store.find_by_path(path).is_some()
+                    || self.check_collection_parent(path).is_err()
+                    || !path.symlink_metadata().is_ok_and(|meta| {
+                        meta.is_file() || (!self.options.recursive && meta.is_symlink())
+                    })
+                {
+                    continue;
+                }
+                if let Some(note) = super::load_entry(
+                    path.file_name().unwrap_or_default(),
+                    path,
+                    &self.options,
+                    &mut outcome.warnings,
+                ) {
+                    recovered.push(note);
+                }
+            }
+            if !recovered.is_empty() {
+                outcome.store.notes.extend(recovered);
+                outcome.store.reindex();
+            }
+            outcome
+                .warnings
+                .sort_by(|a, b| super::warning_path(a).cmp(super::warning_path(b)));
+        }
         let mut report = ReconcileReport {
             warnings: outcome.warnings,
             ..ReconcileReport::default()

@@ -68,6 +68,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.14.2" date="2026-12-29">
+      <description>
+        <p>Keep live notes visible during saves, and preserve their metadata and settings on disk.</p>
+      </description>
+    </release>
     <release version="0.14.1" date="2026-12-29">
       <description>
         <p>Confirm web imports opened from links and keep note titles

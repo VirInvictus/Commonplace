@@ -382,6 +382,7 @@ pub fn parse_metadata(body: &str) -> ParsedMetadata {
             }
             match meta_line(line) {
                 Some((key, value)) => {
+                    any_meta = true;
                     if let Some(open) = current_key.take() {
                         metadata.insert_first_wins(open, clean_value(&raw_value));
                     }
@@ -456,6 +457,13 @@ pub fn parse_metadata(body: &str) -> ParsedMetadata {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yaml_keys_reach_eof_without_a_closing_fence() {
+        for body in ["---\nTitle: Foo", "---\nTags: a"] {
+            assert_eq!(parse_metadata(body).end_offset, body.len());
+        }
+    }
 
     // Golden blocks, written from formats section 1's tables.
 

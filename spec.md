@@ -368,17 +368,21 @@ give paths inside the notes folder.
   error, never silently dropped on write: the writer emits exactly
   what was read.
 
-Saves by the app and the CLI take turns in each directory with an
-advisory lock on the directory itself, held for one save. It creates
-no lockfile or sidecar. A lock that is not granted within a second is
-passed over, since the check on the note's own text still guards the
-save. When another writer was first, `append` reads the note again and
-adds its text to that, so no append is lost. A note that could not be
-read is never appended to.
+Saves by the app and the CLI take an exclusive advisory lock on the
+directory for one save. Scans take a shared lock while collecting its
+entries. When a scan misses a known note, refresh checks the path
+directly and reads it if it still meets the collection rules. Locks
+create no files and time out after one second. The save still checks
+the note's own text if it proceeds without a lock. When another writer
+was first, `append` reads the note again and adds its text to that, so
+no append is lost. A note that could not be read is never appended to.
 
 The settings file is replaced in one step, by changed keys, under the
 same kind of lock. One that does not parse is never written: the CLI
 exits 1, and the app says so and keeps its changes to itself.
+Duplicate keys are parse errors, including keys unknown to the app.
+Quoted keys round-trip, and a bare settings filename uses the current
+directory for its save lock.
 
 `new` and `scheme make` take `--tags a,b` and write them as the note's
 `Tags:` line. Web pages need the app: `scheme make --html`, `--url`,

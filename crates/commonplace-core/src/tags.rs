@@ -14,7 +14,7 @@
 //! metadata value counts, the same as nvUltra's literal-`#xyz` search
 //! rule (row 57).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use crate::fold::fold;
@@ -237,17 +237,15 @@ fn write_tags(block: &str, tags: &[String], body: &str) -> String {
 /// the same folded tag.
 pub fn note_tags(note: &Note) -> Vec<String> {
     let mut tags: Vec<String> = Vec::new();
-    let has = |candidate: &str, tags: &Vec<String>| {
-        tags.iter()
-            .any(|t| t.to_lowercase() == candidate.to_lowercase())
-    };
-    for tag in metadata::parse_metadata(note.body.as_str()).metadata.tags() {
-        if !has(&tag, &tags) {
-            tags.push(tag);
-        }
-    }
-    for tag in inline_tags(note.body.as_str()) {
-        if !has(&tag, &tags) {
+    let mut seen = HashSet::new();
+    let metadata = metadata::parse_metadata(note.body.as_str());
+    for tag in metadata
+        .metadata
+        .tags()
+        .into_iter()
+        .chain(inline_tags(note.body.as_str()))
+    {
+        if seen.insert(fold(&tag)) {
             tags.push(tag);
         }
     }

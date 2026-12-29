@@ -685,3 +685,83 @@ fn the_revision_follows_the_notes() {
         store.revision()
     );
 }
+
+#[test]
+fn reconcile_keeps_an_atomically_replaced_note() {
+    let folder = TempFolder::new("external-replacements");
+    let path = folder.write("Log.md", "Initial note");
+    let swap = folder.path().join(".new");
+    let mut store = load_folder(folder.path()).unwrap().store;
+    let start = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            start.wait();
+            for version in 0..600 {
+                fs::write(&swap, format!("Revision {version}")).unwrap();
+                fs::rename(&swap, &path).unwrap();
+            }
+        });
+        start.wait();
+        for _ in 0..600 {
+            let report = store.reconcile(folder.path()).unwrap();
+            assert!(report.removed.is_empty());
+            assert!(store.find_by_path(&path).is_some());
+        }
+    });
+    store.reconcile(folder.path()).unwrap();
+    assert_eq!(
+        store.find_by_path(&path).unwrap().body.as_str(),
+        "Revision 599"
+    );
+}
+
+#[test]
+fn rename_keeps_a_crlf_metadata_block_inside_the_fence() {
+    let folder = TempFolder::new("crlf-title");
+    let path = folder.write("Old.md", "---\r\ntags: inbox\r\n---\r\n");
+    let mut store = load_folder(folder.path()).unwrap().store;
+    let note = store.rename_note(&path, "Renamed").unwrap();
+    assert_eq!(
+        fs::read_to_string(&note.path).unwrap(),
+        "---\r\nTitle: Renamed\r\ntags: inbox\r\n---\r\n"
+    );
+    let loaded = load_folder(folder.path()).unwrap();
+    assert_eq!(loaded.store.notes()[0].display_title(), "Renamed");
+    assert_eq!(
+        commonplace_core::tags::note_tags(&loaded.store.notes()[0]),
+        ["inbox"]
+    );
+}
+
+#[test]
+fn note_creation_and_import_use_the_same_title_and_body_as_reload() {
+    use commonplace_core::query::{Expr, matches_note};
+    use commonplace_core::store::ImportedNote;
+    let folder = TempFolder::new("matching-title");
+    let mut store = load_folder(folder.path()).unwrap().store;
+    let made = store
+        .create_note("Title: Café Guide", "\nAn unrelated name\n\n#cafe")
+        .unwrap();
+    assert_eq!(made.display_title(), "Café Guide");
+    let mut prepared = made.clone();
+    prepared.body = commonplace_core::note::NoteBody::of("Unrelated note body");
+    assert!(matches_note(&Expr::Term("guide".into()), &prepared));
+    let report = store.import_notes(vec![ImportedNote {
+        text: "\u{feff}Title: Imports\nTags: café\n\n#cafe".into(),
+        name: Some("   ".into()),
+        ..Default::default()
+    }]);
+    let [path] = report.added.as_slice() else {
+        panic!("expected one imported note");
+    };
+    assert_eq!(path.file_name().unwrap(), "Imports.md");
+    let imported = store.find_by_path(path).unwrap();
+    assert_eq!(
+        imported.body.as_str(),
+        "Title: Imports\nTags: café\n\n#cafe"
+    );
+    assert_eq!(commonplace_core::tags::note_tags(imported), ["café"]);
+    let reloaded = load_folder(folder.path()).unwrap().store;
+    assert_eq!(&made, reloaded.find_by_path(&made.path).unwrap());
+    assert_eq!(imported, reloaded.find_by_path(path).unwrap());
+}

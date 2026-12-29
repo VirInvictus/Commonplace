@@ -9,7 +9,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::store::{replace_file, take_turn};
+use crate::store::{parent_folder, replace_file, take_turn};
 
 /// The default notes folder [CP; upstream's default was an
 /// app-support dir]: `~` expands against `$HOME` at use time.
@@ -78,22 +78,20 @@ pub fn parse_config(text: &str) -> Result<Config, ConfigError> {
             section = Section::Saved;
             continue;
         }
-        let Some(eq) = line.find('=') else {
-            return Err(err(line_no, "expected key = \"value\""));
-        };
-        let key = line[..eq].trim();
-        let key = if let Some(q) = key.strip_prefix('"') {
-            let Some(end) = q.strip_suffix('"') else {
-                return Err(err(line_no, "unterminated quoted key"));
-            };
-            end.to_owned()
+        let assignment = || err(line_no, "expected key = \"value\"");
+        let (key, value_src) = if let Some(quoted) = line.strip_prefix('"') {
+            let (key, tail) =
+                quoted_prefix(quoted, "key").map_err(|reason| err(line_no, &reason))?;
+            let value = tail.trim_start().strip_prefix('=').ok_or_else(assignment)?;
+            (key, value)
         } else {
-            key.to_owned()
+            let (key, value) = line.split_once('=').ok_or_else(assignment)?;
+            (key.trim().to_owned(), value)
         };
         if key.is_empty() {
             return Err(err(line_no, "empty key"));
         }
-        let value_src = line[eq + 1..].trim();
+        let value_src = value_src.trim();
         let value = parse_quoted(value_src).map_err(|reason| err(line_no, &reason))?;
         match section {
             Section::Top => {
@@ -111,6 +109,9 @@ pub fn parse_config(text: &str) -> Result<Config, ConfigError> {
                         return Err(err(line_no, &format!("duplicate key {key}")));
                     }
                 } else {
+                    if config.extra(key.as_str()).is_some() {
+                        return Err(err(line_no, &format!("duplicate key {key}")));
+                    }
                     config.extra_keys.push((key, value));
                 }
             }
@@ -141,11 +142,20 @@ fn parse_quoted(src: &str) -> Result<String, String> {
     let Some(rest) = src.strip_prefix('"') else {
         return Err("values must be quoted strings".to_owned());
     };
+    let (out, tail) = quoted_prefix(rest, "value")?;
+    let tail = tail.trim();
+    if !tail.is_empty() && !tail.starts_with('#') {
+        return Err("unexpected text after the closing quote".to_owned());
+    }
+    Ok(out)
+}
+
+fn quoted_prefix<'a>(rest: &'a str, kind: &str) -> Result<(String, &'a str), String> {
     let mut out = String::new();
     let mut chars = rest.chars();
     loop {
         let Some(c) = chars.next() else {
-            return Err("unterminated quoted value".to_owned());
+            return Err(format!("unterminated quoted {kind}"));
         };
         match c {
             '"' => break,
@@ -156,16 +166,12 @@ fn parse_quoted(src: &str) -> Result<String, String> {
                 Some(other) => {
                     return Err(format!("unknown escape \\{other}"));
                 }
-                None => return Err("unterminated quoted value".to_owned()),
+                None => return Err(format!("unterminated quoted {kind}")),
             },
             _ => out.push(c),
         }
     }
-    let tail = chars.as_str().trim();
-    if !tail.is_empty() && !tail.starts_with('#') {
-        return Err("unexpected text after the closing quote".to_owned());
-    }
-    Ok(out)
+    Ok((out, chars.as_str()))
 }
 
 /// Serialize back to the subset: `notes_dir` first, then foreign keys
@@ -196,6 +202,14 @@ pub fn write_config(config: &Config) -> String {
         out.push_str(&format!("last_note = {}\n", quote(note)));
     }
     for (key, value) in &config.extra_keys {
+        let key = if key
+            .bytes()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'_'))
+        {
+            std::borrow::Cow::Borrowed(key.as_str())
+        } else {
+            std::borrow::Cow::Owned(quote(key))
+        };
         out.push_str(&format!("{key} = {}\n", quote(value)));
     }
     if !config.saved_searches.is_empty() {
@@ -247,9 +261,7 @@ impl Config {
 
     /// Write the config in one step, making its folder if need be.
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(ConfigError::Io)?;
-        }
+        fs::create_dir_all(parent_folder(path)).map_err(ConfigError::Io)?;
         replace_file(path, write_config(self).as_bytes()).map_err(ConfigError::Io)
     }
 
@@ -259,7 +271,7 @@ impl Config {
     /// Returns what the file holds after. A file that no longer parses
     /// is left alone.
     pub fn save_changes(&self, base: &Config, path: &Path) -> Result<Config, ConfigError> {
-        let folder = path.parent().unwrap_or(Path::new("."));
+        let folder = parent_folder(path);
         fs::create_dir_all(folder).map_err(ConfigError::Io)?;
         let _turn = take_turn(folder);
         let mut now = Config::load(path)?;
@@ -431,6 +443,26 @@ mod tests {
         );
         let reparsed = parse_config(&write_config(&config)).unwrap();
         assert_eq!(config, reparsed);
+    }
+
+    #[test]
+    fn quoted_keys_round_trip_and_duplicates_are_rejected() {
+        let config = parse_config(
+            r###"
+"#foo" = "keep"
+"a.b" = "that"
+"a=\"name\"" = "too"
+"###,
+        )
+        .unwrap();
+        assert_eq!(config.extra("#foo"), Some("keep"));
+        assert_eq!(config.extra("a.b"), Some("that"));
+        assert_eq!(config.extra("a=\"name\""), Some("too"));
+        assert_eq!(parse_config(&write_config(&config)).unwrap(), config);
+        assert!(matches!(
+            parse_config("some_key = \"first\"\n\"some_key\" = \"second\""),
+            Err(ConfigError::Parse { line: 2, .. })
+        ));
     }
 
     #[test]

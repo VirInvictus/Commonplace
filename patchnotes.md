@@ -2,6 +2,19 @@
 
 Newest first.
 
+## v0.14.2 (2026-12-29): Keep notes and settings intact during concurrent edits
+
+- Keep files visible while other programs save them on btrfs.
+  Collection scans take a shared directory lock, and refresh checks
+  a missing note by path before dropping it. (#26)
+- Keep CRLF line endings and the opening fence on a metadata-only
+  rename. Recognize the keys in a fenced block that ends at EOF. (#28)
+- Use the same title and tag matching for created, imported, and
+  reopened notes. Imports strip a leading byte-order mark and use the
+  note title when the supplied file name is blank. (#37)
+- Preserve quoted settings keys, report duplicate keys, and take
+  the save lock for a settings file named with a bare relative path. (#38)
+
 ## v0.14.1 (2026-12-29): Confirm web imports opened from links
 
 - Ask before saving a web page opened from a link. Linked imports fetch

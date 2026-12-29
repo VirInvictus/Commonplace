@@ -20,7 +20,7 @@
 
 mod write;
 
-pub(crate) use write::{replace_file, stems_of, take_turn, write_export};
+pub(crate) use write::{parent_folder, replace_file, stems_of, take_turn, write_export};
 
 pub use write::{
     CoalesceFire, DEFAULT_EXTENSION, FILENAME_CAP_BYTES, ImportReport, ImportedNote,
@@ -311,6 +311,7 @@ pub fn load_collection(
     let mut pending = vec![folder.to_owned()];
     let mut notes = Vec::new();
     while let Some(directory) = pending.pop() {
+        let turn = write::take_read_turn(&directory);
         let entries = match fs::read_dir(&directory) {
             Ok(entries) => entries,
             Err(source) if directory == folder => {
@@ -327,6 +328,10 @@ pub fn load_collection(
                 continue;
             }
         };
+        // Keep the shared lock only while walking directory entries.
+        // Reading the notes can be much slower than enumeration.
+        let entries: Vec<_> = entries.collect();
+        drop(turn);
         for entry in entries {
             let entry = entry.map_err(|source| StoreError::FolderUnreadable {
                 path: folder.to_owned(),
@@ -465,15 +470,7 @@ fn load_entry(
     // The [CP] load-title rule (spec row 55): display title from the
     // text's first line; the file's own name is only its path.
     // Row 53: a Title: metadata override wins the display title.
-    let title = NoteTitle::of_note(body.as_str(), path);
-    let parsed = crate::metadata::parse_metadata(body.as_str());
-    let title_override = parsed
-        .metadata
-        .title()
-        .map(|t| t.trim().to_owned())
-        .filter(|t| !t.is_empty());
-    let display = title_override.as_deref().unwrap_or(title.as_str());
-    let folded_title = crate::fold::fold(display).into_boxed_str();
+    let (title, title_override, folded_title) = title_fields(body.as_str(), path);
     Some(Note {
         path: path.to_owned(),
         title,
@@ -484,6 +481,19 @@ fn load_entry(
         mtime,
         size,
     })
+}
+
+fn title_fields(body: &str, path: &Path) -> (NoteTitle, Option<String>, Box<str>) {
+    let title = NoteTitle::of_note(body, path);
+    let parsed = crate::metadata::parse_metadata(body);
+    let title_override = parsed
+        .metadata
+        .title()
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty());
+    let folded_title =
+        crate::fold::fold(title_override.as_deref().unwrap_or(title.as_str())).into_boxed_str();
+    (title, title_override, folded_title)
 }
 
 #[cfg(test)]

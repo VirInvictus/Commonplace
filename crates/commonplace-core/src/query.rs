@@ -717,7 +717,7 @@ pub fn matches_note(expr: &Expr, note: &Note) -> bool {
         .collect();
     matches(
         expr,
-        &fold(note.title.as_str()),
+        &note.folded_title,
         &fold(note.body.as_str()),
         &folded_tags,
     )
