@@ -92,6 +92,15 @@ impl Route {
     }
 }
 
+/// Keep a link title on one line. Relative slash paths are checked by the store.
+pub(super) fn note_title(title: &str) -> String {
+    title
+        .split(|ch: char| ch.is_whitespace() || ch.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// A link that opens the note with this title.
 pub fn link_to(title: &str) -> String {
     let mut link = String::from("commonplace://find/");
@@ -128,6 +137,17 @@ fn decode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_title_is_one_line_and_keeps_relative_folder_separators() {
+        let Some(Route::Make { title, .. }) =
+            Route::parse("commonplace://make?title=Travel%2FNew%0AYork%09Notes&txt=body")
+        else {
+            panic!("expected a note creation route");
+        };
+        assert_eq!(note_title(&title), "Travel/New York Notes");
+        assert_eq!(note_title("../Outside"), "../Outside");
+    }
 
     fn find(words: &str) -> Option<Route> {
         Some(Route::Find(words.into()))

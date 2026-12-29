@@ -130,7 +130,7 @@ pub fn derive_filename(
     extension: &str,
     mut taken: impl FnMut(&str) -> bool,
 ) -> String {
-    let mut stem = title.replace([':', '/'], "-");
+    let mut stem = title.replace(|ch: char| ch == ':' || ch == '/' || ch.is_control(), "-");
     if stem.starts_with('.') {
         stem.replace_range(0..1, "_");
     }

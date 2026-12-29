@@ -778,6 +778,7 @@ last three batches into five and added the design pass that leads them.
 | v0.13.0 | 22-23 | the encryption gate answered (defer past 1.0) + packaging (desktop, metainfo, Flatpak, `release.yml`) (shipped 2026-12-28) |
 | v0.13.1 | - | fixes from the audit of v0.10.0 (#10-#14, #17, #21-#23, #25) (shipped 2026-12-28) |
 | v0.14.0 | - | CLI help, working zsh completion, build and CLI docs (#15, #18-#20) (shipped 2026-12-28) |
+| v0.14.1 | - | Confirmed web imports from links and one-line note titles (#27, #33) (shipped 2026-12-29) |
 | v1.0.0 | 24 | the parity audit and the contract-is-the-promise release; **M3** |
 
 Two flow facts already settled by the engine arc: tags and GitHub

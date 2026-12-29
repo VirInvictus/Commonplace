@@ -68,6 +68,12 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.14.1" date="2026-12-29">
+      <description>
+        <p>Confirm web imports opened from links and keep note titles
+        supplied by links on one line.</p>
+      </description>
+    </release>
     <release version="0.14.0" date="2026-12-28">
       <description>
         <p>The command line has help for every verb, and Tab completion

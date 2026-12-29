@@ -2,6 +2,14 @@
 
 Newest first.
 
+## v0.14.1 (2026-12-29): Confirm web imports opened from links
+
+- Ask before saving a web page opened from a link. Linked imports fetch
+  public addresses only, including after redirects. The note cites the
+  final address, and a slow transfer ends after 30 seconds. (#27)
+- Keep note titles from links on one line. Relative subfolder titles
+  still work, and derived filenames contain no control characters. (#33)
+
 ## v0.14.0 (2026-12-28): Get help and completion from the CLI itself
 
 - Add `--help` to the CLI, for the command and for each verb. It works

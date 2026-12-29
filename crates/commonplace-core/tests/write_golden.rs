@@ -337,6 +337,16 @@ fn guarded_saves_never_overwrite_each_other() {
     assert_eq!(names, ["Log.md"], "nothing else is left behind");
 }
 
+#[test]
+fn derived_note_filenames_contain_no_control_characters() {
+    use commonplace_core::store::derive_filename;
+
+    assert_eq!(
+        derive_filename("One\nTwo\tThree\0", "md", |_| false),
+        "One-Two-Three-.md"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn saves_keep_permissions_and_write_through_links() {

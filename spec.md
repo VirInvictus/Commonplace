@@ -274,6 +274,15 @@ The app runs once per session. A second launch presents the open
 window and hands over its links and files. A file opens when it is a
 note in the current folder.
 
+Page imports requested by a link display the address and wait for
+confirmation. Each HTTP or HTTPS hop must use a resolved public address.
+The connection uses that address directly and verifies TLS for the
+named host. Use the address dialog to import a page from a local network.
+The transfer allows five redirects, 30 seconds in total, and 8 MiB of
+page data. The note cites the final address. A note creation link folds
+whitespace and controls in its title to spaces. Relative slash paths
+follow the normal collection rules.
+
 ### Without a folder
 
 A first run offers to make the default folder or to choose one, and

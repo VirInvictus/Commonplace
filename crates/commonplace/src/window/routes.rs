@@ -8,7 +8,7 @@ use gtk4::prelude::*;
 use gtk4::*;
 
 use super::{Shared, confirm, flush_editor, populate};
-use crate::import::{self, Imported};
+use crate::import::{self, FetchSource, Imported};
 use crate::route::{self, Body, Route};
 use crate::theme;
 
@@ -29,7 +29,7 @@ pub(super) fn go(state: &Shared, link: &str) {
             title,
             tags,
             reader,
-        }) => fetch_page(state, &url, title, tags, reader),
+        }) => confirm_page(state, &url, title, tags, reader),
         Some(Route::Theme(source)) => ask_theme(state, source),
     }
 }
@@ -76,6 +76,7 @@ fn make(state: &Shared, mut title: String, body: Body, tags: &[String]) {
             Err(error) => return say(state, &error),
         },
     };
+    title = route::note_title(&title);
     let mut text = text.trim_end();
     if title.trim().is_empty() {
         // Like a paste in nvALT, the first line names the note.
@@ -126,10 +127,30 @@ fn add_note(state: &Shared, title: &str, text: &str, tags: &[String]) {
     }
 }
 
-fn fetch_page(state: &Shared, url: &str, title: String, tags: Vec<String>, reader: Option<bool>) {
+fn confirm_page(state: &Shared, url: &str, title: String, tags: Vec<String>, reader: Option<bool>) {
     let Some(uri) = import::web_address(url) else {
         return say(state, "Only http and https pages can be saved.");
     };
+    let Some(parent) = state.borrow().chrome.window.upgrade() else {
+        return;
+    };
+    let content = link_prompt("Save this web page?", &uri.to_str());
+    let weak = Rc::downgrade(state);
+    confirm(&parent, &content, "Save", move || {
+        if let Some(state) = weak.upgrade() {
+            fetch_page(&state, uri, title, tags, reader, FetchSource::ExternalLink);
+        }
+    });
+}
+
+fn fetch_page(
+    state: &Shared,
+    uri: glib::Uri,
+    title: String,
+    tags: Vec<String>,
+    reader: Option<bool>,
+    source: FetchSource,
+) {
     let reader = reader.unwrap_or_else(|| state.borrow().prefs.borrow().import_reader);
     let host = uri.host().unwrap_or_default();
     state
@@ -137,7 +158,7 @@ fn fetch_page(state: &Shared, url: &str, title: String, tags: Vec<String>, reade
         .editor
         .notice(&format!("Fetching the page from {host}…"), false);
     let weak = Rc::downgrade(state);
-    import::page(&uri, reader, move |page| {
+    import::page(uri, reader, source, move |page| {
         let Some(state) = weak.upgrade() else { return };
         match page {
             Ok(Imported { title: own, body }) => {
@@ -154,7 +175,17 @@ fn fetch_page(state: &Shared, url: &str, title: String, tags: Vec<String>, reade
 
 pub(super) fn ask_page(state: &Shared, parent: &ApplicationWindow) {
     ask_address(state, parent, "Save a web page", "Save", |state, url| {
-        fetch_page(state, url, String::new(), Vec::new(), None);
+        let Some(uri) = import::web_address(url) else {
+            return say(state, "Only http and https pages can be saved.");
+        };
+        fetch_page(
+            state,
+            uri,
+            String::new(),
+            Vec::new(),
+            None,
+            FetchSource::EnteredAddress,
+        );
     });
 }
 
@@ -229,11 +260,18 @@ fn ask_theme(state: &Shared, source: String) {
     let Some(parent) = state.borrow().chrome.window.upgrade() else {
         return;
     };
+    let content = link_prompt("Add this theme?", &source);
+    let weak = Rc::downgrade(state);
+    confirm(&parent, &content, "Add", move || {
+        if let Some(state) = weak.upgrade() {
+            add_theme(&state, &source);
+        }
+    });
+}
+
+fn link_prompt(question: &str, address: &str) -> Box {
     let content = Box::new(Orientation::Vertical, 10);
-    for (text, class) in [
-        ("Add this theme?", "cp-dialog-title"),
-        (source.as_str(), "cp-dialog-text"),
-    ] {
+    for (text, class) in [(question, "cp-dialog-title"), (address, "cp-dialog-text")] {
         let label = Label::new(Some(text));
         label.set_xalign(0.0);
         label.set_wrap(true);
@@ -242,12 +280,7 @@ fn ask_theme(state: &Shared, source: String) {
         label.add_css_class(class);
         content.append(&label);
     }
-    let weak = Rc::downgrade(state);
-    confirm(&parent, &content, "Add", move || {
-        if let Some(state) = weak.upgrade() {
-            add_theme(&state, &source);
-        }
-    });
+    content
 }
 
 fn add_theme(state: &Shared, source: &str) {
@@ -262,9 +295,9 @@ fn add_theme(state: &Shared, source: &str) {
     let name = path.rsplit('/').next().unwrap_or_default().to_owned();
     let name = glib::Uri::unescape_string(&name, None).map_or(name, Into::into);
     let weak = Rc::downgrade(state);
-    import::fetch(&uri, move |fetched| {
+    import::fetch(uri, FetchSource::EnteredAddress, move |fetched| {
         if let Some(state) = weak.upgrade() {
-            let added = fetched.and_then(|(text, _)| add_theme_text(&state, &name, &text));
+            let added = fetched.and_then(|file| add_theme_text(&state, &name, &file.text));
             report(&state, added);
         }
     });

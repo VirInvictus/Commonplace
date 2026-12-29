@@ -21,7 +21,7 @@ forward on the Mac. Commonplace carries it to Linux.
 The app and the CLI both run. The app has
 the search field, a typeset editor, live preview, collections, tags,
 bookmarks, links from other programs, importers, themes, and
-preferences. The next release is 1.0, after an audit against the
+preferences. The 1.0 milestone follows an audit against the
 upstream apps. `spec.md` holds the behavior contract and `roadmap.md` the
 plan.
 
@@ -273,13 +273,16 @@ running.
 |---|---|
 | `commonplace://find/black%20holes` | Open the note with this title, or search for the words |
 | `commonplace://make?title=A&txt=B&tags=x,y` | Create a note. `html=` takes HTML instead of `txt=` |
-| `commonplace://make?url=https%3A%2F%2F...` | Save a web page as a Markdown note |
+| `commonplace://make?url=https%3A%2F%2F...` | Ask before saving a public web page as a Markdown note |
 | `commonplace://markdownify?url=...&readability=0` | The same. `readability=0` keeps the whole page, and `1` only the article |
 | `commonplace://add-theme?url=...` | Add a `.theme` file, or a `.css` file for the preview, after asking |
 
 **Copy link** in a note's menu copies its `find` link. **Save a web
 page** (Ctrl+Shift+U) asks for an address and starts with the one on
-the clipboard. Commonplace contacts a website only for these commands.
+the clipboard. Use it to enter an address on your local network. Page
+imports opened from links contact public addresses directly, and the
+note credits the final address after any redirects. Titles supplied by
+note creation links use one line and can name a relative subfolder.
 
 The desktop hands these links over once Commonplace is
 [installed](#installing).
