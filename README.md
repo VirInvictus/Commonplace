@@ -251,7 +251,8 @@ Themes are nvALT `.theme` files (JSON). Import one in Preferences, from
 a file or a web address, or put it in `~/.local/share/commonplace/themes`. The window takes its
 colors from the theme's page, and an open window follows edits to the
 file. Colors that would be hard to read on the theme's background are
-adjusted. Font sizes in a theme are ignored, since those are settings.
+adjusted. A theme can define light, dark, or both. Font sizes in a
+theme are ignored, since those are settings.
 
 The preview also takes a stylesheet or an HTML template of its own, at
 the end of the Page settings. They live in

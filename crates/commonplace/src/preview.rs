@@ -430,13 +430,18 @@ fn apply_template(template: &str, title: &str, markup: &str, style: &str) -> Str
     if !template.contains("{%content%}") {
         return markup.to_owned();
     }
-    template
-        .replace("{%title%}", &html_escape(title))
-        .replace(
-            "{%style%}",
-            &format!("<style>{}</style>", style.replace('<', "\\3c ")),
-        )
-        .replace("{%content%}", markup)
+    crate::template::fill(
+        template,
+        "{%",
+        &[
+            ("{%title%}", &html_escape(title)),
+            (
+                "{%style%}",
+                &format!("<style>{}</style>", style.replace('<', "\\3c ")),
+            ),
+            ("{%content%}", markup),
+        ],
+    )
 }
 
 fn inline_script(script: &str) -> String {
@@ -474,11 +479,26 @@ fn export_document(title: &str, markup: &str, theme: &Theme) -> String {
     css.push_str(&theme.look);
     css.push_str(&theme.css);
     let html = apply_template(&theme.template, title, markup, &theme.css);
+    let languages = markup
+        .match_indices("<code class=\"language-")
+        .filter_map(|(at, prefix)| {
+            markup[at + prefix.len()..]
+                .split_once('"')
+                .map(|(class, _)| class)
+        });
+    let (mut mermaid, mut code) = (false, false);
+    for language in languages {
+        if language == "mermaid" {
+            mermaid = true;
+        } else {
+            code = true;
+        }
+    }
     let mut scripts = String::new();
     for (needed, script) in [
         (markup.contains("data-math-style"), KATEX),
-        (markup.contains("language-mermaid"), MERMAID),
-        (markup.contains("language-"), HIGHLIGHT),
+        (mermaid, MERMAID),
+        (code, HIGHLIGHT),
         (true, SCRIPT),
     ] {
         if needed {
@@ -499,6 +519,32 @@ fn export_document(title: &str, markup: &str, theme: &Theme) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn template_values_are_replaced_once() {
+        let output = apply_template(
+            "{%title%}|{%style%}|{%content%}",
+            "<{%style%}{%content%}>",
+            "<p>{%title%}</p>",
+            "{%content%}<{%title%}",
+        );
+        assert_eq!(
+            output,
+            "&lt;{%style%}{%content%}&gt;|<style>{%content%}\\3c {%title%}</style>|<p>{%title%}</p>"
+        );
+    }
+
+    #[test]
+    fn diagrams_alone_do_not_need_the_highlighter() {
+        let theme = Theme::default();
+        let diagram =
+            "<pre data-sourcepos=\"1:1-3:3\"><code class=\"language-mermaid\">diagram</code></pre>";
+        let exported = export_document("Diagram", diagram, &theme);
+        let expected_script = inline_script(MERMAID);
+        assert!(exported.contains(&expected_script));
+        assert!(!exported.contains(&inline_script(HIGHLIGHT)));
+        assert!(exported.contains(diagram));
+    }
 
     #[test]
     fn export_stays_local_and_uses_template_slots() {

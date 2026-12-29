@@ -77,8 +77,9 @@ pub struct FieldModel {
     selected: Option<usize>,
     /// The single-slot snapback string (m:1837-1838): the typed
     /// search captured when a selection lands by filtering; cleared
-    /// when the user types again (m:1708). The button restores it
-    /// when the link stack is empty.
+    /// when the user types again (m:1708). This slot is retained for
+    /// library callers. With an empty link history, the button uses
+    /// the current typed query through the normal deselect action.
     snapback_string: Option<String>,
     /// The followed-link history (DualField.m:306-326): route-pushed,
     /// button-popped.

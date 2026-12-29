@@ -311,11 +311,9 @@ fn report(state: &Shared, added: Result<String, String>) {
 }
 
 pub(super) fn add_theme_file(state: &Shared, path: &Path) -> Result<String, String> {
-    let size = std::fs::metadata(path).map_err(|error| error.to_string())?;
-    if size.len() > THEME_LIMIT {
-        return Err("It is larger than 1 MiB.".into());
-    }
-    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let (bytes, _) =
+        crate::files::read_regular(path, THEME_LIMIT).map_err(|error| error.to_string())?;
+    let text = String::from_utf8(bytes).map_err(|_| "A theme file must be UTF-8.".to_owned())?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     add_theme_text(state, &name, &text)
 }

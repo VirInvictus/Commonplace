@@ -176,14 +176,18 @@ impl Look {
 
     /// The application sheet, spliced for this look and page face.
     fn app_css(&self, prefs: &Prefs) -> String {
-        self.palette
-            .replace_tokens(APP_CSS)
-            .replace("@SERIF@", &css_name(&prefs.page_font))
-            .replace("@SIZE@", &format!("{}px", prefs.page_size))
-            .replace("@TEXT@", &self.colors.text)
-            .replace("@DIM@", &self.quiet)
-            .replace("@CARET@", &self.colors.caret)
-            .replace("@RUBRIC@", &self.colors.rubric)
+        crate::template::fill(
+            &self.palette.replace_tokens(APP_CSS),
+            "@",
+            &[
+                ("@SERIF@", &css_name(&prefs.page_font)),
+                ("@SIZE@", &format!("{}px", prefs.page_size)),
+                ("@TEXT@", &self.colors.text),
+                ("@DIM@", &self.quiet),
+                ("@CARET@", &self.colors.caret),
+                ("@RUBRIC@", &self.colors.rubric),
+            ],
+        )
     }
 
     /// What the preview changes from its own sheet. Empty when nothing
@@ -270,12 +274,11 @@ pub fn add(name: &str, text: &str, prefs: &mut Prefs) -> Result<(), String> {
     std::fs::create_dir_all(&folder)
         .and_then(|()| std::fs::write(folder.join(&file), text))
         .map_err(|error| error.to_string())?;
-    let colors = theme.colors(false);
-    let dark = luminance(&colors.paper) < luminance(&colors.text);
-    if theme.follows() || !dark {
+    let [light, dark] = theme.appearances();
+    if light {
         prefs.theme_light.clone_from(&file);
     }
-    if theme.follows() || dark {
+    if dark {
         prefs.theme_dark = file;
     }
     Ok(())
@@ -293,8 +296,7 @@ impl ThemeFile {
             return Err("It is not a JSON theme file.".into());
         };
         let theme = Self(theme);
-        let shades = [false, true].map(|dark| theme.find(dark, &["textView"], "foregroundColor"));
-        if shades.iter().any(Option::is_none) {
+        if !theme.appearances().into_iter().any(|available| available) {
             return Err("It names no text color.".into());
         }
         Ok(theme)
@@ -305,6 +307,19 @@ impl ThemeFile {
         ["light", "dark"]
             .iter()
             .any(|key| self.0.contains_key(*key))
+    }
+
+    fn appearances(&self) -> [bool; 2] {
+        let has_text = |dark| self.find(dark, &["textView"], "foregroundColor").is_some();
+        if self.follows() {
+            [has_text(false), has_text(true)]
+        } else if has_text(false) {
+            let colors = self.colors(false);
+            let dark = luminance(&colors.paper) < luminance(&colors.text);
+            [!dark, dark]
+        } else {
+            [false, false]
+        }
     }
 
     /// The first of these elements that has the color, in the section
@@ -360,8 +375,7 @@ impl ThemeFile {
         PageColors {
             dim: on(&["markup"], "foregroundColor", &faint),
             rubric: heading.clone(),
-            caret: get(&["textView"], "caretColor")
-                .map_or_else(|| heading.clone(), |color| over(color, &paper)),
+            caret: on(&["textView"], "caretColor", &heading),
             link: on(
                 &["link", "linkParens", "footnote"],
                 "foregroundColor",
@@ -456,6 +470,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_single_section_theme_offers_only_its_appearance() {
+        let theme = ThemeFile::parse(
+            r##"{"dark":{"textView":{
+            "foregroundColor":"#eeeeee","backgroundColor":"#222222","caretColor":"#232323"
+        }}}"##,
+        )
+        .unwrap();
+        assert_eq!(theme.appearances(), [false, true]);
+        let colors = theme.colors(true);
+        assert!(contrast(&colors.caret, &colors.paper) >= 4.5);
+    }
+
+    #[test]
+    fn font_name_text_is_not_substituted_as_a_css_token() {
+        let prefs = Prefs {
+            page_font: "Test @SIZE@ @TEXT@".into(),
+            ..Prefs::default()
+        };
+        let css = Look::house(false).app_css(&prefs);
+        assert!(css.contains("font-family: \"Test @SIZE@ @TEXT@\""));
+    }
+
+    #[test]
     fn page_colors_stay_readable_in_both_schemes() {
         for dark in [true, false] {
             let colors = PageColors::house(dark);
@@ -513,7 +550,11 @@ mod tests {
             (dark.paper.as_str(), dark.text.as_str()),
             ("#1c1a18", "#e8e0d4")
         );
-        assert_eq!(dark.caret, "#405a6d", "shared where the section is silent");
+        assert_eq!(
+            theme.find(true, &["textView"], "caretColor"),
+            Some("#405a6d")
+        );
+        assert!(contrast(&dark.caret, &dark.paper) >= 4.5);
         // Whatever the file says, the page can be read.
         for colors in [&light, &dark] {
             for (color, least) in [

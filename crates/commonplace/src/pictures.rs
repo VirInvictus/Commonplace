@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use gtk4::glib;
 
-const LIMIT: u64 = 24 * 1024 * 1024;
+pub(crate) const LIMIT: u64 = 24 * 1024 * 1024;
 
 const KINDS: [(&str, &str); 8] = [
     ("png", "image/png"),
@@ -37,6 +37,12 @@ pub struct Album {
 impl Album {
     /// The picture a link names, with its type.
     pub fn read(&self, link: &str) -> Option<(&'static str, Vec<u8>)> {
+        let (mime, path) = self.resolve(link)?;
+        let (bytes, _) = crate::files::read_regular(&path, LIMIT).ok()?;
+        Some((mime, bytes))
+    }
+
+    fn resolve(&self, link: &str) -> Option<(&'static str, PathBuf)> {
         let link = link.split(['?', '#']).next()?;
         let link = glib::Uri::unescape_string(link, None)?;
         let link = link.trim_start_matches('/');
@@ -46,10 +52,7 @@ impl Album {
             .into_iter()
             .filter_map(|folder| folder.join(link).canonicalize().ok())
             .find(|path| path.starts_with(&top) && path.is_file())?;
-        if path.metadata().ok()?.len() > LIMIT {
-            return None;
-        }
-        Some((mime, std::fs::read(path).ok()?))
+        Some((mime, path))
     }
 
     /// Put the pictures a page names inside it.
@@ -57,29 +60,63 @@ impl Album {
         const OPEN: &str = "<img ";
         let mut out = String::with_capacity(markup.len());
         let mut rest = markup;
+        let mut paths = std::collections::HashMap::new();
+        let mut data = std::collections::HashMap::new();
         while let Some(at) = rest.find(OPEN) {
             let (before, tag) = rest.split_at(at);
             out.push_str(before);
             let end = tag.find('>').map_or(tag.len(), |end| end + 1);
             let (tag, after) = tag.split_at(end);
-            out.push_str(&self.embed_one(tag).unwrap_or_else(|| tag.to_owned()));
+            let source = tag.split_once("src=\"").and_then(|(before, tail)| {
+                tail.split_once('"')
+                    .map(|(link, after)| (before, link, after))
+            });
+            let embedded = source.and_then(|(before, link, after)| {
+                let key = link.split(['?', '#']).next()?.replace("&amp;", "&");
+                let (mime, path) = paths
+                    .entry(key.clone())
+                    .or_insert_with(|| self.resolve(&key))
+                    .as_ref()?;
+                let encoded = data
+                    .entry(path.clone())
+                    .or_insert_with(|| {
+                        let (bytes, _) = crate::files::read_regular(path, LIMIT).ok()?;
+                        Some(glib::base64_encode(&bytes))
+                    })
+                    .as_ref()?;
+                Some(format!(
+                    "{before}src=\"data:{mime};base64,{encoded}\"{after}"
+                ))
+            });
+            out.push_str(embedded.as_deref().unwrap_or(tag));
             rest = after;
         }
         out + rest
-    }
-
-    fn embed_one(&self, tag: &str) -> Option<String> {
-        let (before, value) = tag.split_once("src=\"")?;
-        let (link, after) = value.split_once('"')?;
-        let (mime, bytes) = self.read(&link.replace("&amp;", "&"))?;
-        let data = glib::base64_encode(&bytes);
-        Some(format!("{before}src=\"data:{mime};base64,{data}\"{after}"))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_sources_are_embedded_in_each_image_tag() {
+        let top = std::env::temp_dir().join(format!("commonplace-embedded-{}", std::process::id()));
+        fs::create_dir_all(&top).unwrap();
+        fs::write(top.join("icon.png"), b"picture").unwrap();
+        let album = Album {
+            beside: top.clone(),
+            top: top.clone(),
+        };
+        let html = album.embed("<img src=\"icon.png\"/><img src=\"icon.png#detail\"/>");
+        assert_eq!(
+            html.matches("data:image/png;base64,cGljdHVyZQ==").count(),
+            2
+        );
+        fs::remove_file(top.join("icon.png")).unwrap();
+        fs::remove_dir(top).unwrap();
+    }
+
     use std::fs;
 
     #[test]

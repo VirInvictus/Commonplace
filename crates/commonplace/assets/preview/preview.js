@@ -68,7 +68,7 @@ function enhance(root) {
     pre.replaceWith(diagram);
     diagrams.push(diagram);
   }
-  for (const code of root.querySelectorAll("pre > code[class^='language-']")) {
+  for (const code of root.querySelectorAll("pre > code[class^='language-']:not(.language-mermaid)")) {
     if (!code.dataset.mathStyle && window.hljs) window.hljs.highlightElement(code);
   }
   if (diagrams.length) {

@@ -68,6 +68,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.14.3" date="2026-12-29">
+      <description>
+        <p>Bound file imports and transclusions, keep previews responsive, and handle single-appearance themes.</p>
+      </description>
+    </release>
     <release version="0.14.2" date="2026-12-29">
       <description>
         <p>Keep live notes visible during saves, and preserve their metadata and settings on disk.</p>

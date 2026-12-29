@@ -29,10 +29,20 @@ impl<'a> NoteTransclusions<'a> {
     }
 
     pub fn expand_body(&self, body: &str, root_title: Option<&str>) -> String {
-        expand_transclusions_rooted(body, root_title, &|label| {
+        self.expand_part(body, root_title, &mut ExpansionBudget::default())
+    }
+
+    /// Expand one source-mapped fragment, sharing one budget across the note.
+    pub fn expand_part(
+        &self,
+        body: &str,
+        root_title: Option<&str>,
+        budget: &mut ExpansionBudget,
+    ) -> String {
+        expand_with_budget(body, root_title, budget, &|label| {
             self.targets
                 .transclusion_target(self.notes, label)
-                .map(|target| target.body.as_str().to_owned())
+                .map(|target| target.body.as_str())
         })
     }
 }
@@ -40,6 +50,24 @@ impl<'a> NoteTransclusions<'a> {
 /// Maximum transclusion expansion depth (row 67's runaway guard): a
 /// chain longer than this keeps its deeper `{{...}}` interiors literal.
 pub const MAX_EXPANSION_DEPTH: usize = 16;
+pub const MAX_EXPANDED_BYTES: usize = 1024 * 1024;
+pub const MAX_EXPANSIONS: usize = 1024;
+
+/// A render can spend this much on resolving and inserting transclusions.
+/// The original note is always kept, including any references left literal.
+pub struct ExpansionBudget {
+    bytes: usize,
+    lookups: usize,
+}
+
+impl Default for ExpansionBudget {
+    fn default() -> Self {
+        Self {
+            bytes: MAX_EXPANDED_BYTES,
+            lookups: MAX_EXPANSIONS,
+        }
+    }
+}
 
 /// Markdown to HTML. Implementations own their option surface; core
 /// only pins the boundary so the store, export, and both frontends
@@ -134,17 +162,27 @@ pub fn expand_transclusions_rooted(
     root_key: Option<&str>,
     resolve: &dyn Fn(&str) -> Option<String>,
 ) -> String {
+    expand_with_budget(body, root_key, &mut ExpansionBudget::default(), resolve)
+}
+
+fn expand_with_budget<T: AsRef<str>>(
+    body: &str,
+    root_key: Option<&str>,
+    budget: &mut ExpansionBudget,
+    resolve: &dyn Fn(&str) -> Option<T>,
+) -> String {
     let mut out = String::with_capacity(body.len());
     let mut stack: Vec<String> = root_key.map(crate::fold::fold).into_iter().collect();
-    expand_into(body, resolve, &mut stack, 0, &mut out);
+    expand_into(body, resolve, &mut stack, 0, budget, &mut out);
     out
 }
 
-fn expand_into(
+fn expand_into<T: AsRef<str>>(
     body: &str,
-    resolve: &dyn Fn(&str) -> Option<String>,
+    resolve: &dyn Fn(&str) -> Option<T>,
     stack: &mut Vec<String>,
     depth: usize,
+    budget: &mut ExpansionBudget,
     out: &mut String,
 ) {
     if depth >= MAX_EXPANSION_DEPTH {
@@ -153,19 +191,49 @@ fn expand_into(
     }
     let mut scan = 0;
     while let Some((span, name)) = crate::links::next_transclusion(body, scan) {
+        if budget.lookups == 0 || budget.bytes == 0 {
+            break;
+        }
         out.push_str(&body[scan..span.start]);
         scan = span.end;
         let key = crate::fold::fold(name);
         // A cycle ends the branch with the literal span.
-        let target = (!stack.contains(&key)).then(|| resolve(name)).flatten();
-        match target {
-            Some(target) => {
-                stack.push(key);
-                expand_into(&target, resolve, stack, depth + 1, out);
-                stack.pop();
+        if !stack.contains(&key) {
+            budget.lookups -= 1;
+            if let Some(target) = resolve(name) {
+                let target = target.as_ref();
+                if target.len() <= budget.bytes {
+                    budget.bytes -= target.len();
+                    stack.push(key);
+                    expand_into(target, resolve, stack, depth + 1, budget, out);
+                    stack.pop();
+                    continue;
+                }
             }
-            None => out.push_str(&body[span]),
         }
+        out.push_str(&body[span]);
     }
     out.push_str(&body[scan..]);
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+
+    #[test]
+    fn expansion_preserves_literal_references_once_the_budget_is_spent() {
+        let mut budget = ExpansionBudget {
+            bytes: 5,
+            lookups: 2,
+        };
+        let resolve = |name: &str| match name {
+            "A" => Some("text"),
+            "B" => Some("two"),
+            _ => None,
+        };
+        let first = expand_with_budget("Before {{A}} after", None, &mut budget, &resolve);
+        let second = expand_with_budget("{{B}} and {{A}}", None, &mut budget, &resolve);
+        assert_eq!(first, "Before text after");
+        assert_eq!(second, "{{B}} and {{A}}");
+    }
 }

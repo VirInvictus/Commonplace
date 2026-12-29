@@ -2,6 +2,22 @@
 
 Newest first.
 
+## v0.14.3 (2026-12-29): Bound imports and keep previews responsive
+
+- Fill preview template slots once. A note title or stylesheet can
+  contain the same text as a slot without changing the template. (#29)
+- Bound transclusion work across a whole preview or export. References
+  that go past the limit stay in the note as written. (#31)
+- Require regular files for note, theme, and image imports. Bound the
+  bytes read or inflated, and verify ZIP entry headers and sizes. (#32)
+- Accept single-appearance nvALT themes, keep the caret readable, and
+  preserve literal token text in font names. (#40)
+- Skip character indexing when there are no styles to place and encode
+  each image once when saving a preview as HTML. (#43)
+- Recognize Mermaid blocks separately from highlighted code, so a
+  diagram-only export skips the highlighter. Document the live preview
+  and the retained core compatibility helpers. (#49)
+
 ## v0.14.2 (2026-12-29): Keep notes and settings intact during concurrent edits
 
 - Keep files visible while other programs save them on btrfs.

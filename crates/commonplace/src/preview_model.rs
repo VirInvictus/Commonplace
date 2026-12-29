@@ -9,7 +9,7 @@ use commonplace_core::fold::fold;
 use commonplace_core::links::{LinkTarget, LinkTargets, transclusions};
 use commonplace_core::metadata::{parse_metadata, text_offset};
 use commonplace_core::note::Note;
-use commonplace_core::render::NoteTransclusions;
+use commonplace_core::render::{ExpansionBudget, NoteTransclusions};
 use comrak::{Options, markdown_to_html};
 
 use crate::markdown;
@@ -125,10 +125,11 @@ pub fn render(
         .count()
         + 1;
     let resolver = NoteTransclusions::new(notes);
+    let mut budget = ExpansionBudget::default();
     let mut source_lines = Vec::new();
     let mut expanded = String::new();
     for (index, line) in body[clipped.clone()].split_inclusive('\n').enumerate() {
-        let mut embedded = resolver.expand_body(line, Some(title));
+        let mut embedded = resolver.expand_part(line, Some(title), &mut budget);
         if title_line == Some(index) {
             embedded.insert_str(0, "# ");
         }

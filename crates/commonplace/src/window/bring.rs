@@ -87,14 +87,11 @@ impl Batch {
             }
             return Ok(());
         }
-        let about = std::fs::metadata(path).map_err(|error| error.to_string())?;
-        if about.is_dir() {
+        if path.is_dir() {
             return Err("add a folder from the menu at the left of the bar".into());
         }
-        if about.len() > FILE_LIMIT {
-            return Err("it is larger than 16 MiB".into());
-        }
-        let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+        let (bytes, about) =
+            crate::files::read_regular(path, FILE_LIMIT).map_err(|error| error.to_string())?;
         if bytes.contains(&0) {
             return Err("it is not text".into());
         }
@@ -312,7 +309,7 @@ fn picture_link(path: &Path, beside: &Path, top: &Path) -> std::io::Result<Strin
 }
 
 fn copy_beside(path: &Path, folder: &Path) -> std::io::Result<PathBuf> {
-    let bytes = std::fs::read(path)?;
+    let (bytes, _) = crate::files::read_regular(path, crate::pictures::LIMIT)?;
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let end = path.extension().unwrap_or_default().to_string_lossy();
     for count in 1.. {
@@ -328,7 +325,9 @@ fn copy_beside(path: &Path, folder: &Path) -> std::io::Result<PathBuf> {
             }
             // The same picture dropped twice needs one copy.
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                if std::fs::read(&place).is_ok_and(|held| held == bytes) {
+                if crate::files::read_regular(&place, crate::pictures::LIMIT)
+                    .is_ok_and(|(held, _)| held == bytes)
+                {
                     return Ok(place);
                 }
             }
@@ -459,5 +458,30 @@ mod tests {
             "Imported 0 notes. 2 notes already here. Left 1 note in Simplenote's trash. \
              Not imported: a: b, and 1 more."
         );
+    }
+}
+
+#[cfg(test)]
+mod bounded_input_tests {
+    use super::copy_beside;
+
+    #[test]
+    fn a_picture_past_the_copy_limit_is_refused_before_writing() {
+        let folder =
+            std::env::temp_dir().join(format!("commonplace-image-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let source = folder.join("picture.png");
+        std::fs::File::create(&source)
+            .unwrap()
+            .set_len(crate::pictures::LIMIT + 1)
+            .unwrap();
+        let destination = folder.join("notes");
+        std::fs::create_dir(&destination).unwrap();
+        let error = copy_beside(&source, &destination).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(std::fs::read_dir(&destination).unwrap().count(), 0);
+        std::fs::remove_file(source).unwrap();
+        std::fs::remove_dir(destination).unwrap();
+        std::fs::remove_dir(folder).unwrap();
     }
 }

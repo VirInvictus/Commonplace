@@ -2,7 +2,6 @@
 //! it (formats §2). Seven fields are read and the rest is dropped, as
 //! Simplenote's own importer does.
 
-use std::io::Read as _;
 use std::path::Path;
 
 use commonplace_core::tags::edit_tags;
@@ -33,14 +32,8 @@ pub struct Archive {
 }
 
 pub fn read(path: &Path) -> Result<Archive, String> {
-    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
-    let mut bytes = Vec::new();
-    file.take(LIMIT + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| error.to_string())?;
-    if bytes.len() as u64 > LIMIT {
-        return Err("It is larger than 512 MiB.".into());
-    }
+    let (mut bytes, _) =
+        crate::files::read_regular(path, LIMIT).map_err(|error| error.to_string())?;
     if bytes.starts_with(b"PK") {
         bytes = unzip(&bytes, NOTES)?;
     }
@@ -129,30 +122,43 @@ fn unzip(zip: &[u8], wanted: &str) -> Result<Vec<u8>, String> {
 }
 
 fn find(zip: &[u8], wanted: &str) -> Option<Vec<u8>> {
-    let short = |at: usize| Some(u16::from_le_bytes(zip.get(at..at + 2)?.try_into().ok()?));
-    let long = |at: usize| Some(u32::from_le_bytes(zip.get(at..at + 4)?.try_into().ok()?) as usize);
+    let short = |bytes: &[u8], at: usize| {
+        Some(usize::from(u16::from_le_bytes(
+            bytes.get(at..at + 2)?.try_into().ok()?,
+        )))
+    };
+    let long = |bytes: &[u8], at: usize| {
+        usize::try_from(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?)).ok()
+    };
     let end = (0..=zip.len().checked_sub(22)?)
         .rev()
         .take(66_000)
-        .find(|&at| zip[at..].starts_with(b"PK\x05\x06"))?;
-    let mut at = long(end + 16)?;
-    for _ in 0..short(end + 10)? {
-        if !zip.get(at..)?.starts_with(b"PK\x01\x02") {
+        .filter_map(|at| zip.get(at..))
+        .find(|bytes| bytes.starts_with(b"PK\x05\x06"))?;
+    let mut directory = zip.get(long(end, 16)?..)?;
+    for _ in 0..short(end, 10)? {
+        if !directory.starts_with(b"PK\x01\x02") {
             return None;
         }
-        let (packed, size) = (long(at + 20)?, long(at + 24)?);
-        let (name, extra, comment) = (short(at + 28)?, short(at + 30)?, short(at + 32)?);
-        let named = zip.get(at + 46..at + 46 + usize::from(name))?;
-        if named != wanted.as_bytes() {
-            at += 46 + usize::from(name) + usize::from(extra) + usize::from(comment);
+        let (packed, size) = (long(directory, 20)?, long(directory, 24)?);
+        let (name, extra, comment) = (
+            short(directory, 28)?,
+            short(directory, 30)?,
+            short(directory, 32)?,
+        );
+        if directory.get(46..46 + name)? != wanted.as_bytes() {
+            directory = directory.get(46 + name + extra + comment..)?;
             continue;
         }
-        let local = long(at + 42)?;
-        let start = local + 30 + usize::from(short(local + 26)?) + usize::from(short(local + 28)?);
-        let data = zip.get(start..start.checked_add(packed)?)?;
-        return match short(at + 10)? {
-            0 => Some(data.to_vec()),
-            8 if size as u64 <= LIMIT => inflate(data, size),
+        let local = zip.get(long(directory, 42)?..)?;
+        if !local.starts_with(b"PK\x03\x04") || size as u64 > LIMIT {
+            return None;
+        }
+        let start = 30 + short(local, 26)? + short(local, 28)?;
+        let data = local.get(start..)?.get(..packed)?;
+        return match short(directory, 10)? {
+            0 if packed == size => Some(data.to_vec()),
+            8 => inflate(data, size),
             _ => None,
         };
     }
@@ -163,14 +169,39 @@ fn inflate(data: &[u8], size: usize) -> Option<Vec<u8>> {
     let source = gio::MemoryInputStream::from_bytes(&glib::Bytes::from(data));
     let raw = gio::ZlibDecompressor::new(gio::ZlibCompressorFormat::Raw);
     let stream = gio::ConverterInputStream::new(&source, &raw);
-    let mut out = vec![0; size];
-    let (read, error) = stream.read_all(&mut out, gio::Cancellable::NONE).ok()?;
-    (read == size && error.is_none()).then_some(out)
+    let mut out = Vec::new();
+    let mut chunk = [0; 32 * 1024];
+    loop {
+        let read = stream.read(&mut chunk, gio::Cancellable::NONE).ok()?;
+        if read == 0 {
+            return (out.len() == size).then_some(out);
+        }
+        if read > size - out.len() {
+            return None;
+        }
+        out.extend_from_slice(&chunk[..read]);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zip_entries_need_a_local_header_and_the_actual_inflated_size() {
+        let mut archive = zip(&[(NOTES, EXPORT.as_bytes(), true)]);
+        archive[0] = b'X';
+        assert!(unzip(&archive, NOTES).is_err());
+
+        let mut archive = zip(&[(NOTES, EXPORT.as_bytes(), true)]);
+        let directory = archive
+            .windows(4)
+            .position(|bytes| bytes == b"PK\x01\x02")
+            .unwrap();
+        let declared_size = (EXPORT.len() as u32 + 1).to_le_bytes();
+        archive[directory + 24..directory + 28].copy_from_slice(&declared_size);
+        assert!(unzip(&archive, NOTES).is_err());
+    }
 
     const EXPORT: &str = r#"{
       "activeNotes": [

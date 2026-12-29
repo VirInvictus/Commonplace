@@ -364,6 +364,9 @@ impl Page {
             let index = self.hang_index(&text[hang.prefix], hang.heading);
             (hang.line, index)
         }));
+        if spans.is_empty() {
+            return Vec::new();
+        }
         spans.sort_by_key(|(range, tag)| (range.start, range.end, *tag));
         let chars = CharIndex::new(text);
         spans
