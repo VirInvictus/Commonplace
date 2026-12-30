@@ -300,7 +300,10 @@ never made again, since it may be on a drive that is not connected.
 ### App collections
 
 Replacing the main folder saves the new folder and its basename
-together. A failed load keeps the previous folder and name.
+together. A failed load keeps the previous folder and name. On a
+successful collection switch the app saves the previous notes' caret
+and scroll positions, releases their undo buffers, and clears the
+previous collection's Trash undo.
 
 The app scans the active folder and its visible subfolders using
 that collection's extension settings. A relative slash title

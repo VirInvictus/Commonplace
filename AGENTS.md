@@ -29,8 +29,10 @@ code change.
   (headless), `page.rs` sets it in type, `theme.rs` and
   `assets/app.css` hold the colors, `present.rs` the list text.
   `field.rs` is the search-field state machine (GTK-free).
-  `window.rs` owns the state; `window/notes.rs` holds the commands
-  that act on notes, `window/routes.rs` what arrives from outside,
+  `window.rs` owns window state and GTK assembly. Its `actions.rs` wires
+  menus and commands, `folders.rs` owns collection switching and settings,
+  and `watch.rs` handles file watchers and launch-restore persistence.
+  `window/notes.rs` holds note commands, `window/routes.rs` what arrives from outside,
   `window/settings.rs` the Preferences window over `prefs.rs`,
   `window/bring.rs` imports, drops, and paste,
   `window/welcome.rs` the window without a folder,

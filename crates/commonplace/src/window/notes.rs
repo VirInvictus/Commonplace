@@ -14,9 +14,11 @@ use commonplace_core::tags::note_tags;
 use gtk4::prelude::*;
 use gtk4::*;
 
+use super::folders::switch_collection;
+use super::watch::{reconcile_and_populate, save_settings};
 use super::{
     Shared, apply_actions, apply_selection, describe, flush_editor, populate, position_of,
-    reconcile_and_populate, select_by_path, selected_path, selected_paths, switch_collection,
+    select_by_path, selected_path, selected_paths,
 };
 use crate::discard::Discarded;
 use crate::lists::Edited;
@@ -259,7 +261,7 @@ pub(super) fn save_config(state: &Shared) {
         } = &mut *borrowed;
         bookmarks.write(config);
     }
-    if let Err(error) = super::save_settings(state) {
+    if let Err(error) = save_settings(state) {
         let borrowed = state.borrow();
         borrowed
             .editor

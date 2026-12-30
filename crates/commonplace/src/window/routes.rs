@@ -330,7 +330,7 @@ fn add_theme_text(state: &Shared, name: &str, text: &str) -> Result<String, Stri
     }
     let mut prefs = state.borrow().prefs.borrow().clone();
     theme::add(name, text, &mut prefs)?;
-    super::apply_prefs(state, prefs);
+    super::watch::apply_prefs(state, prefs);
     let name = name.strip_suffix(".theme").unwrap_or(name);
     Ok(format!("Added the theme “{name}”."))
 }

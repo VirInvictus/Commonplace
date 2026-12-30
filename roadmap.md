@@ -416,6 +416,7 @@ last three batches into five and added the design pass that leads them.
 | v0.14.4 | - | Trash recovery, collection settings, tag editing, and keyboard fixes (#30, #35, #39, #41, #44) (shipped 2026-12-29) |
 | v0.14.5 | - | Input-method handling, empty-note formatting, and list saves (#34) (shipped 2026-12-29) |
 | v0.14.6 | - | CLI option and diagnostic fixes, config and rename coverage, and documentation (#24, #36, #45, #46, #47, #48) (shipped 2026-12-29) |
+| v0.14.7 | - | Window actions, collection switching, and file-watcher refactor (#50) (shipped 2026-12-29) |
 | v1.0.0 | 24 | the parity audit and the contract-is-the-promise release; **M3** |
 
 Two flow facts already settled by the engine arc: tags and GitHub

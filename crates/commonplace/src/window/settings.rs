@@ -6,7 +6,8 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use gtk4::*;
 
-use super::{Shared, load_folder};
+use super::Shared;
+use super::folders::load_folder;
 use crate::fonts::SERIF;
 use crate::prefs::{Appearance, BOLDS, BULLETS, INDENTS, ITALICS, LEADINGS, Prefs, SIZES, WIDTHS};
 use crate::theme;
@@ -15,7 +16,7 @@ use crate::theme;
 fn change(state: &Shared, edit: impl FnOnce(&mut Prefs)) {
     let mut prefs = state.borrow().prefs.borrow().clone();
     edit(&mut prefs);
-    super::apply_prefs(state, prefs);
+    super::watch::apply_prefs(state, prefs);
 }
 
 /// What a button in the window does.

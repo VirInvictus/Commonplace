@@ -347,6 +347,13 @@ impl Editor {
         }
     }
 
+    /// Release the old collection's undo buffers after a successful flush.
+    pub fn release_documents(&mut self, config: &mut Config) {
+        self.write_positions(config);
+        self.documents.clear();
+        self.message("");
+    }
+
     pub fn update_word_count(&self, buffer: &sourceview5::Buffer) {
         let count = (buffer.char_count() as usize <= markdown::NOTE_LIMIT)
             .then(|| markdown::word_count(&buffer_text(buffer)))

@@ -6,10 +6,13 @@
 //! editor keeps one undo buffer per visited note and flushes drafts
 //! through the guarded store write path.
 
+mod actions;
 mod bring;
+mod folders;
 mod notes;
 mod routes;
 mod settings;
+mod watch;
 mod welcome;
 
 use std::cell::RefCell;
@@ -27,7 +30,7 @@ use commonplace_core::config::Config;
 use commonplace_core::links::LinkIndex;
 use commonplace_core::query::needles;
 use commonplace_core::search::{FilterState, SortColumn, SortOptions, sort_visible};
-use commonplace_core::store::{CollectionOptions, Store, StoreError, load_collection};
+use commonplace_core::store::{Store, StoreError, load_collection};
 
 use crate::bookmarks::Bookmarks;
 use crate::collections::Collections;
@@ -38,25 +41,22 @@ use crate::linked::LinkedLine;
 use crate::lists::{self, NoteNode, Record, Rows};
 use crate::pictures::Album;
 use crate::prefs::Prefs;
+use crate::present;
 use crate::preview::Preview;
 use crate::preview_model;
 use crate::shelf::{Ask, Shelf};
 use crate::tagline::TagLine;
 use crate::theme::Look;
-use crate::{about, keys, present};
+
+use actions::{install_actions, main_menu, note_menu, sort_menu};
+use folders::name_collections;
+use watch::{reconcile_and_populate, redress, schedule_restore_save, start_watching, watch_themes};
 
 const APP_ID: &str = "io.github.virinvictus.Commonplace";
 
 pub fn app_id() -> &'static str {
     APP_ID
 }
-
-/// The restore-save debounce (the config file is written at most this
-/// often from launch-restore updates).
-const RESTORE_SAVE_DEBOUNCE_MS: u64 = 500;
-
-/// The config key that keeps the shelf open between runs.
-const SHELF_KEY: &str = "shelf";
 
 /// The window state, main-thread only (everything lives behind the
 /// Rc the GTK callbacks share).
@@ -83,7 +83,7 @@ struct State {
     /// handler must not treat it as an external click.
     applying_selection: bool,
     pending_restore: Option<(String, Option<String>)>,
-    restore_save_source: Option<glib::SourceId>,
+    restore_wait: Debounce,
     list_store: gio::ListStore,
     selection: MultiSelection,
     list: ListView,
@@ -338,7 +338,7 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
             applying_text: false,
             applying_selection: false,
             pending_restore: None,
-            restore_save_source: None,
+            restore_wait: Debounce::default(),
             list_store,
             selection: selection.clone(),
             list: list.clone(),
@@ -678,27 +678,9 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
     populate(&state);
     start_watching(&state);
 
-    // Flush the debounced restore save when the window closes.
     {
         let state = state.clone();
-        window.connect_close_request(move |_| {
-            if !flush_editor(&state) {
-                return glib::Propagation::Stop;
-            }
-            {
-                let mut borrowed = state.borrow_mut();
-                let State { editor, config, .. } = &mut *borrowed;
-                editor.write_positions(config);
-                let selected = config.last_note.clone();
-                let query = config.last_query.clone().unwrap_or_default();
-                borrowed.watch.take();
-                if borrowed.pending_restore.is_none() {
-                    borrowed.pending_restore = Some((query, selected));
-                }
-            }
-            flush_restore(&state);
-            glib::Propagation::Proceed
-        });
+        window.connect_close_request(move |_| watch::close(&state));
     }
 
     // Typing always starts in the field, over any restored search.
@@ -826,198 +808,6 @@ fn reason(error: &std::io::Error) -> String {
     }
 }
 
-/// One reconcile-then-repopulate pass. External events map to this;
-/// the reconcile is the truth (row 72).
-fn reconcile_and_populate(state: &Shared) {
-    {
-        let mut borrowed = state.borrow_mut();
-        if borrowed.editor.is_composing() {
-            borrowed.deferred_reconcile = true;
-            return;
-        }
-        let folder = borrowed.folder.clone();
-        if let Err(e) = borrowed.store.reconcile(&folder) {
-            borrowed
-                .editor
-                .message(&format!("Could not read the folder again. {e}"));
-            return;
-        }
-    }
-    populate(state);
-}
-
-/// Start the process-lifetime watcher: the worker thread owns the
-/// watch handle and forwards every coalesced batch to the main loop,
-/// where one reconcile-then-repopulate runs (row 72).
-fn start_watching(state: &Shared) {
-    let (tx, rx) = async_channel::unbounded::<crate::watch::FolderMoved>();
-    let folder = state.borrow().folder.clone();
-    match crate::watch::spawn(&folder, std::time::Duration::from_millis(300), move |_| {
-        let _ = tx.try_send(crate::watch::FolderMoved);
-    }) {
-        Ok(handle) => state.borrow_mut().watch = Some(handle),
-        Err(error) => state.borrow().editor.message(&format!(
-            "Changes made outside Commonplace will not show up. {error}"
-        )),
-    }
-    let weak = Rc::downgrade(state);
-    glib::spawn_future_local(async move {
-        while rx.recv().await.is_ok() {
-            let Some(state) = weak.upgrade() else {
-                break;
-            };
-            if state.borrow().folder != folder {
-                break;
-            }
-            if let Some(watch) = &mut state.borrow_mut().watch {
-                watch.follow();
-            }
-            reconcile_and_populate(&state);
-        }
-    });
-}
-
-fn switch_collection(state: &Shared, index: usize) -> bool {
-    state.borrow().collections.active == index || load_folder(state, index)
-}
-
-/// Read a folder and show it. The one before it stays if this fails.
-fn load_folder(state: &Shared, index: usize) -> bool {
-    let borrowed = state.borrow();
-    let Some(collection) = borrowed.collections.entries.get(index) else {
-        return false;
-    };
-    let folder = collection.folder.clone();
-    let options = collection.options.clone();
-    drop(borrowed);
-    if !flush_editor(state) {
-        return false;
-    }
-    let outcome = match load_collection(&folder, options) {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            state.borrow().editor.message(&error.to_string());
-            return false;
-        }
-    };
-    let search = {
-        let mut borrowed = state.borrow_mut();
-        borrowed.watch.take();
-        borrowed.folder = folder;
-        borrowed.store = outcome.store;
-        borrowed.collections.active = index;
-        let State {
-            editor,
-            config,
-            collections,
-            ..
-        } = &mut *borrowed;
-        editor.write_positions(config);
-        collections.write(config);
-        borrowed.field = FieldModel::new(None);
-        let complete = borrowed.prefs.borrow().complete_titles;
-        borrowed.field.complete_titles(complete);
-        borrowed.filter = None;
-        borrowed.pending_restore = Some((String::new(), None));
-        borrowed.applying_text = true;
-        borrowed.search.clone()
-    };
-    search.set_text("");
-    state.borrow_mut().applying_text = false;
-    apply_selection(state, None);
-    populate(state);
-    flush_restore(state);
-    start_watching(state);
-    true
-}
-
-fn show_collection_settings(state: &Shared, parent: &ApplicationWindow) {
-    let borrowed = state.borrow();
-    let active = borrowed.collections.active;
-    let collection = borrowed.collections.current();
-    let extensions = Entry::builder()
-        .text(collection.options.extensions().join(", "))
-        .build();
-    let default_extension = Entry::builder()
-        .text(collection.options.default_extension())
-        .build();
-    let title = format!("Settings for {}", collection.name);
-    drop(borrowed);
-    let dialog = Window::builder()
-        .transient_for(parent)
-        .modal(true)
-        .title(title)
-        .default_width(360)
-        .build();
-    let row = Box::new(Orientation::Vertical, 8);
-    row.set_margin_top(12);
-    row.set_margin_bottom(12);
-    row.set_margin_start(12);
-    row.set_margin_end(12);
-    let allowed = Label::new(Some("Allowed extensions (comma separated)"));
-    allowed.set_xalign(0.0);
-    allowed.set_mnemonic_widget(Some(&extensions));
-    let default_label = Label::new(Some("Default extension"));
-    default_label.set_xalign(0.0);
-    default_label.set_mnemonic_widget(Some(&default_extension));
-    let error_label = Label::new(None);
-    error_label.set_wrap(true);
-    error_label.add_css_class("error");
-    let save = Button::with_label("Save");
-    save.add_css_class("suggested-action");
-    row.append(&allowed);
-    row.append(&extensions);
-    row.append(&default_label);
-    row.append(&default_extension);
-    row.append(&error_label);
-    row.append(&save);
-    dialog.set_child(Some(&row));
-    let weak = Rc::downgrade(state);
-    let close = dialog.downgrade();
-    save.connect_clicked(move |_| {
-        let Some(state) = weak.upgrade() else {
-            return;
-        };
-        if !flush_editor(&state) {
-            error_label.set_text("Save the open drafts before changing collection settings.");
-            return;
-        }
-        let options = match CollectionOptions::recursive(
-            extensions.text().split(','),
-            &default_extension.text(),
-        ) {
-            Ok(options) => options,
-            Err(error) => {
-                error_label.set_text(error);
-                return;
-            }
-        };
-        let mut borrowed = state.borrow_mut();
-        let Ok(outcome) = load_collection(&borrowed.folder, options.clone()) else {
-            error_label.set_text("Could not reload the collection.");
-            return;
-        };
-        borrowed.store = outcome.store;
-        borrowed.collections.entries[active].options = options;
-        let State {
-            config,
-            collections,
-            ..
-        } = &mut *borrowed;
-        collections.write(config);
-        drop(borrowed);
-        if let Err(error) = save_settings(&state) {
-            error_label.set_text(&error);
-            return;
-        }
-        populate(&state);
-        if let Some(dialog) = close.upgrade() {
-            dialog.close();
-        }
-    });
-    dialog.present();
-}
-
 // -- the model boundary ---------------------------------------------------------
 
 /// Apply the model's actions. Refilter loops back through populate
@@ -1044,12 +834,14 @@ fn apply_actions(state: &Shared, actions: Vec<Action>) {
                 apply_selection(state, position.map(|index| index as u32));
             }
             Action::Focus(target) => {
-                let borrowed = state.borrow();
-                if target == Focus::Field {
-                    borrowed.search.grab_focus();
-                } else {
-                    borrowed.editor.view.grab_focus();
-                }
+                let widget: Widget = {
+                    let borrowed = state.borrow();
+                    match target {
+                        Focus::Field => borrowed.search.clone().upcast(),
+                        Focus::Editor => borrowed.editor.view.clone().upcast(),
+                    }
+                };
+                widget.grab_focus();
             }
             Action::CreateNote { title, tags } => {
                 let path = {
@@ -1317,121 +1109,6 @@ fn position_of(list_store: &gio::ListStore, wanted: &Path) -> Option<usize> {
         .position(|node| node.is_ok_and(|node| node.path() == wanted))
 }
 
-/// Debounced launch-restore persistence (spec row 73): the config
-/// file is rewritten at most once per debounce window, and once more
-/// on window close.
-fn schedule_restore_save(state: &Shared, query: String, path: Option<String>) {
-    let mut borrowed = state.borrow_mut();
-    borrowed.pending_restore = Some((query, path));
-    if borrowed.restore_save_source.is_some() {
-        return;
-    }
-    let state = state.clone();
-    borrowed.restore_save_source = Some(glib::timeout_add_local(
-        std::time::Duration::from_millis(RESTORE_SAVE_DEBOUNCE_MS),
-        move || {
-            flush_restore(&state);
-            state.borrow_mut().restore_save_source = None;
-            glib::ControlFlow::Break
-        },
-    ));
-}
-
-fn flush_restore(state: &Shared) {
-    let Some((query, path)) = state.borrow_mut().pending_restore.take() else {
-        return;
-    };
-    let mut borrowed = state.borrow_mut();
-    borrowed.config.last_query = Some(query);
-    borrowed.config.last_note = path;
-    drop(borrowed);
-    if let Err(error) = save_settings(state) {
-        eprintln!("commonplace: restore save failed: {error}");
-    }
-}
-
-/// Write what this window changed, and take in what others did.
-fn save_settings(state: &Shared) -> Result<(), String> {
-    let mut borrowed = state.borrow_mut();
-    let now = borrowed
-        .config
-        .save_changes(&borrowed.saved, &borrowed.config_path)
-        .map_err(|error| error.to_string())?;
-    borrowed.saved.clone_from(&now);
-    borrowed.config = now;
-    Ok(())
-}
-
-/// Take new settings: show them, then write them once they settle.
-fn apply_prefs(state: &Shared, prefs: Prefs) {
-    let before = state.borrow().prefs.replace(prefs.clone());
-    if before == prefs {
-        return;
-    }
-    {
-        let mut borrowed = state.borrow_mut();
-        let State {
-            config,
-            field,
-            filter,
-            ..
-        } = &mut *borrowed;
-        prefs.write(config);
-        field.complete_titles(prefs.complete_titles);
-        if before.strict_tags != prefs.strict_tags {
-            *filter = None;
-        }
-    }
-    if before.look() != prefs.look() {
-        redress(state);
-    }
-    if before.strict_tags != prefs.strict_tags || before.mark_found != prefs.mark_found {
-        populate(state);
-    }
-    let weak = Rc::downgrade(state);
-    let borrowed = state.borrow();
-    let wait = std::time::Duration::from_millis(RESTORE_SAVE_DEBOUNCE_MS);
-    borrowed.config_wait.schedule(wait, move || {
-        if let Some(state) = weak.upgrade() {
-            notes::save_config(&state);
-        }
-    });
-}
-
-/// Follow edits to the theme files, so a theme can be written with the
-/// page beside it.
-fn watch_themes(state: &Shared) {
-    let folder = gio::File::for_path(crate::theme::theme_folder());
-    let watched =
-        folder.monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE);
-    let Ok(monitor) = watched else { return };
-    let weak = Rc::downgrade(state);
-    let wait = Debounce::default();
-    monitor.connect_changed(move |_, _, _, _| {
-        let weak = weak.clone();
-        wait.schedule(std::time::Duration::from_millis(200), move || {
-            if let Some(state) = weak.upgrade() {
-                redress(&state);
-            }
-        });
-    });
-    state.borrow_mut().themes = Some(monitor);
-}
-
-/// Dress the window again, for new settings or a new desktop scheme.
-fn redress(state: &Shared) {
-    let mut borrowed = state.borrow_mut();
-    let prefs = borrowed.prefs.borrow().clone();
-    let (look, trouble) = Look::choose(&prefs);
-    look.install(&prefs);
-    borrowed.editor.dress(&look, &prefs);
-    borrowed.preview.dress(look.preview_css(&prefs));
-    if let Some(trouble) = trouble {
-        borrowed.editor.message(&trouble);
-    }
-    borrowed.look = look;
-}
-
 /// The saved sort. Dates start newest first and titles at A.
 fn read_sort(config: &Config) -> SortOptions {
     let column = match config.extra("sort") {
@@ -1645,11 +1322,9 @@ fn selected_path(selection: &MultiSelection) -> Option<PathBuf> {
 /// Say what the window is showing: the count, the sort, what Return
 /// would do, and what an empty page is for.
 fn describe(state: &Shared) {
-    if state.try_borrow_mut().is_err() {
-        return;
-    }
     // Not `is_visible`, which is false until the window is on screen.
-    if state.borrow().shelf.root.get_visible() {
+    let shelf_visible = state.borrow().shelf.root.get_visible();
+    if shelf_visible {
         let items = notes::shelf_items(state);
         state.borrow().shelf.show(items);
     }
@@ -1757,375 +1432,4 @@ fn describe(state: &Shared) {
             }
         }
     }
-}
-
-fn main_menu() -> gio::Menu {
-    let menu = gio::Menu::new();
-    let show = gio::Menu::new();
-    show.append(Some("Live preview"), Some("win.preview"));
-    show.append(Some("Tags and bookmarks"), Some("win.shelf"));
-    show.append(Some("Word count"), Some("win.word-count"));
-    menu.append_section(None, &show);
-    menu.append_section(None, &note_menu());
-    let note = gio::Menu::new();
-    note.append(Some("Save as HTML…"), Some("win.save-html"));
-    note.append(Some("Save a web page…"), Some("win.add-page"));
-    note.append(Some("Import notes…"), Some("win.import"));
-    menu.append_section(None, &note);
-    let app = gio::Menu::new();
-    app.append(Some("Back"), Some("win.back"));
-    app.append(Some("Preferences"), Some("win.preferences"));
-    app.append(Some("Keyboard shortcuts"), Some("win.keys"));
-    app.append(Some("About Commonplace"), Some("win.about"));
-    app.append(Some("Close"), Some("win.close"));
-    menu.append_section(None, &app);
-    menu
-}
-
-/// What can be done to the selected notes.
-fn note_menu() -> gio::Menu {
-    let menu = gio::Menu::new();
-    menu.append(Some("Rename"), Some("win.rename"));
-    menu.append(Some("Add tags"), Some("win.tags"));
-    menu.append(Some("Bookmark"), Some("win.bookmark"));
-    menu.append(Some("Copy link"), Some("win.copy-link"));
-    menu.append(Some("Open in another editor"), Some("win.external"));
-    menu.append(Some("Move to trash"), Some("win.trash"));
-    menu
-}
-
-fn sort_menu() -> gio::Menu {
-    let menu = gio::Menu::new();
-    let columns = gio::Menu::new();
-    columns.append(Some("Date modified"), Some("win.sort::modified"));
-    columns.append(Some("Date created"), Some("win.sort::created"));
-    columns.append(Some("Title"), Some("win.sort::title"));
-    menu.append_section(None, &columns);
-    let order = gio::Menu::new();
-    order.append(Some("Descending"), Some("win.descending"));
-    menu.append_section(None, &order);
-    menu
-}
-
-/// Rebuild the folder menu after a collection was added.
-fn name_collections(state: &Shared) {
-    let borrowed = state.borrow();
-    let folders = gio::Menu::new();
-    for (index, collection) in borrowed.collections.entries.iter().enumerate() {
-        let item = gio::MenuItem::new(Some(&collection.name), None);
-        item.set_action_and_target_value(
-            Some("win.collection"),
-            Some(&(index as i32).to_variant()),
-        );
-        folders.append_item(&item);
-    }
-    let edit = gio::Menu::new();
-    edit.append(Some("Add a folder…"), Some("win.add-folder"));
-    edit.append(Some("Folder settings…"), Some("win.folder-settings"));
-    let menu = gio::Menu::new();
-    menu.append_section(None, &folders);
-    menu.append_section(None, &edit);
-    borrowed.chrome.collection.set_menu_model(Some(&menu));
-}
-
-/// Applies a new action state, or refuses it by returning false.
-type Change = std::boxed::Box<dyn Fn(&Shared, &glib::Variant) -> bool>;
-
-/// Every command that is not a keystroke in the field or on the page.
-fn install_actions(
-    app: &Application,
-    window: &ApplicationWindow,
-    state: &Shared,
-    panes: &Paned,
-    document_panes: &Paned,
-) {
-    let plain = |name: &str, run: fn(&Shared, &ApplicationWindow)| {
-        let action = gio::SimpleAction::new(name, None);
-        let weak = Rc::downgrade(state);
-        let parent = window.downgrade();
-        action.connect_activate(move |_, _| {
-            if let (Some(state), Some(parent)) = (weak.upgrade(), parent.upgrade()) {
-                run(&state, &parent);
-            }
-        });
-        window.add_action(&action);
-    };
-    plain("close", |_, window| window.close());
-    plain("keys", |_, window| keys::show(window));
-    plain("about", |_, window| about::show(window));
-    plain("folder-settings", show_collection_settings);
-    plain("add-folder", add_folder);
-    plain("rename", |state, _| notes::edit_row(state));
-    plain("tags", |state, _| notes::focus_tags(state));
-    plain("trash", |state, _| notes::discard(state));
-    plain("back", |state, _| notes::go_back(state));
-    plain("save-search", |state, _| notes::save_search(state));
-    plain("deselect", |state, _| {
-        let actions = state.borrow_mut().field.on_deselect();
-        apply_actions(state, actions);
-        state.borrow().search.grab_focus();
-    });
-    plain("external", open_external);
-    plain("save-html", save_html);
-    plain("preferences", settings::show);
-    plain("add-page", routes::ask_page);
-    plain("copy-link", routes::copy_link);
-    plain("import", bring::choose);
-    plain("paste-markdown", bring::paste);
-    {
-        let borrowed = state.borrow();
-        bring::drop_on_list(state, &borrowed.list);
-        bring::drop_on_page(state, &borrowed.editor.view);
-    }
-    let link = gio::SimpleAction::new("open-link", Some(glib::VariantTy::STRING));
-    let weak = Rc::downgrade(state);
-    link.connect_activate(move |_, link| {
-        if let (Some(state), Some(link)) = (weak.upgrade(), link.and_then(|link| link.str())) {
-            routes::go(&state, link);
-        }
-    });
-    window.add_action(&link);
-
-    // A stateful action whose change handler may refuse the change.
-    let stateful =
-        |name: &str, parameter: Option<&glib::VariantTy>, initial: glib::Variant, apply: Change| {
-            let action = gio::SimpleAction::new_stateful(name, parameter, &initial);
-            let weak = Rc::downgrade(state);
-            action.connect_change_state(move |action, value| {
-                if let (Some(state), Some(value)) = (weak.upgrade(), value)
-                    && apply(&state, value)
-                {
-                    action.set_state(value);
-                }
-            });
-            window.add_action(&action);
-            action
-        };
-    let (list_panes, document_panes) = (panes.clone(), document_panes.clone());
-    let previous = std::cell::Cell::new(None);
-    let preview = stateful(
-        "preview",
-        None,
-        false.to_variant(),
-        std::boxed::Box::new(move |state, value| {
-            let visible = value.get().unwrap_or(false);
-            if visible {
-                previous.set(Some(list_panes.position()));
-                let list_width = list_panes.position().min(290);
-                list_panes.set_position(list_width);
-                document_panes.set_position((list_panes.width() - list_width) / 2);
-            } else if let Some(width) = previous.take() {
-                list_panes.set_position(width);
-            }
-            state.borrow().preview.set_visible(visible);
-            schedule_preview(state);
-            true
-        }),
-    );
-    let show = gio::SimpleAction::new("show-preview", None);
-    show.connect_activate(move |_, _| {
-        if preview.state().and_then(|state| state.get()) == Some(false) {
-            preview.change_state(&true.to_variant());
-        }
-    });
-    window.add_action(&show);
-    let word_count = state.borrow().config.extra("word_count") != Some("false");
-    state.borrow().editor.show_word_count(word_count);
-    stateful(
-        "word-count",
-        None,
-        word_count.to_variant(),
-        std::boxed::Box::new(|state, value| {
-            let shown: bool = value.get().unwrap_or(true);
-            state.borrow().editor.show_word_count(shown);
-            remember(state, "word_count", (!shown).then(|| shown.to_string()));
-            true
-        }),
-    );
-    let descending = stateful(
-        "descending",
-        None,
-        state.borrow().sort.reverse.to_variant(),
-        std::boxed::Box::new(|state, value| {
-            let descending: bool = value.get().unwrap_or(true);
-            let usual = {
-                let mut borrowed = state.borrow_mut();
-                borrowed.sort.reverse = descending;
-                borrowed.sort.column != SortColumn::Title
-            };
-            remember(
-                state,
-                "descending",
-                (descending != usual).then(|| descending.to_string()),
-            );
-            populate(state);
-            true
-        }),
-    );
-    stateful(
-        "sort",
-        Some(glib::VariantTy::STRING),
-        match state.borrow().sort.column {
-            SortColumn::DateCreated => "created",
-            SortColumn::Title => "title",
-            _ => "modified",
-        }
-        .to_variant(),
-        std::boxed::Box::new(move |state, value| {
-            let column = match value.str() {
-                Some("created") => SortColumn::DateCreated,
-                Some("title") => SortColumn::Title,
-                _ => SortColumn::DateModified,
-            };
-            // Each column starts in the order people read it: newest
-            // first for dates, A to Z for titles.
-            let newest_first = column != SortColumn::Title;
-            {
-                let mut borrowed = state.borrow_mut();
-                borrowed.sort = SortOptions {
-                    column,
-                    reverse: newest_first,
-                };
-                borrowed.config.set_extra("descending", None);
-            }
-            descending.set_state(&newest_first.to_variant());
-            remember(
-                state,
-                "sort",
-                (column != SortColumn::DateModified)
-                    .then(|| value.str().unwrap_or_default().to_owned()),
-            );
-            populate(state);
-            true
-        }),
-    );
-    // Its state is the open note's, set as notes come and go.
-    let bookmark = gio::SimpleAction::new_stateful("bookmark", None, &false.to_variant());
-    let weak = Rc::downgrade(state);
-    bookmark.connect_activate(move |_, _| {
-        if let Some(state) = weak.upgrade() {
-            notes::toggle_bookmark(&state);
-        }
-    });
-    window.add_action(&bookmark);
-    let shelf = state.borrow().config.extra(SHELF_KEY) == Some("true");
-    state.borrow().shelf.root.set_visible(shelf);
-    stateful(
-        "shelf",
-        None,
-        shelf.to_variant(),
-        std::boxed::Box::new(|state, value| {
-            let shown: bool = value.get().unwrap_or(false);
-            state.borrow().shelf.root.set_visible(shown);
-            remember(state, SHELF_KEY, shown.then(|| shown.to_string()));
-            describe(state);
-            true
-        }),
-    );
-    let active = state.borrow().collections.active as i32;
-    stateful(
-        "collection",
-        Some(glib::VariantTy::INT32),
-        active.to_variant(),
-        std::boxed::Box::new(|state, value| {
-            value
-                .get::<i32>()
-                .is_some_and(|index| switch_collection(state, index as usize))
-        }),
-    );
-
-    app.set_accels_for_action("win.shelf", &["F9", "<Control>0"]);
-    app.set_accels_for_action("win.rename", &["<Control>r", "F2"]);
-    for (action, keys) in [
-        ("win.tags", "<Control><Shift>t"),
-        ("win.bookmark", "<Control><Shift>d"),
-        ("win.trash", "<Control><Shift>BackSpace"),
-        ("win.back", "<Alt>Left"),
-        ("win.deselect", "<Control>d"),
-        ("win.preview", "<Control><Alt>p"),
-        ("win.word-count", "<Control><Shift>k"),
-        ("win.external", "<Control><Shift>e"),
-        ("win.keys", "<Control>question"),
-        ("win.preferences", "<Control>comma"),
-        ("win.add-page", "<Control><Shift>u"),
-        ("win.import", "<Control><Shift>i"),
-        ("win.paste-markdown", "<Control><Shift>v"),
-        ("win.close", "<Control>q"),
-    ] {
-        app.set_accels_for_action(action, &[keys]);
-    }
-}
-
-/// Keep a choice about the window for the next run.
-fn remember(state: &Shared, key: &str, value: Option<String>) {
-    state.borrow_mut().config.set_extra(key, value);
-    if let Err(error) = save_settings(state) {
-        eprintln!("commonplace: settings: {error}");
-    }
-}
-
-fn add_folder(state: &Shared, parent: &ApplicationWindow) {
-    let weak = Rc::downgrade(state);
-    let window = parent.downgrade();
-    gtk4::FileDialog::builder()
-        .title("Choose a notes folder")
-        .build()
-        .select_folder(Some(parent), gio::Cancellable::NONE, move |result| {
-            let (Some(state), Some(window)) = (weak.upgrade(), window.upgrade()) else {
-                return;
-            };
-            let Some(path) = result.ok().and_then(|folder| folder.path()) else {
-                return;
-            };
-            let index = state.borrow_mut().collections.add(path);
-            name_collections(&state);
-            gio::prelude::ActionGroupExt::change_action_state(
-                &window,
-                "collection",
-                &(index as i32).to_variant(),
-            );
-        });
-}
-
-fn open_external(state: &Shared, parent: &ApplicationWindow) {
-    if !flush_editor(state) {
-        return;
-    }
-    let borrowed = state.borrow();
-    if let Some(path) = borrowed.editor.active_path()
-        && let Err(error) = editor::launch_external(parent, path, &borrowed.prefs.borrow().editor)
-    {
-        borrowed
-            .editor
-            .message(&format!("Could not open the external editor. {error}"));
-    }
-}
-
-fn save_html(state: &Shared, parent: &ApplicationWindow) {
-    let borrowed = state.borrow();
-    let Some(note) = borrowed
-        .editor
-        .active_path()
-        .and_then(|path| borrowed.store.find_by_path(path))
-    else {
-        return;
-    };
-    let draft = editor::buffer_text(&borrowed.editor.view.buffer());
-    let title = note.display_title().to_owned();
-    let rendered = preview_model::render(
-        &draft,
-        0,
-        &title,
-        borrowed.store.notes(),
-        &borrowed.folder,
-        true,
-    );
-    let report = Rc::downgrade(state);
-    borrowed
-        .preview
-        .save_html(parent, &title, &rendered, &album(&borrowed), move |error| {
-            if let Some(state) = report.upgrade() {
-                state.borrow().editor.message(error);
-            }
-        });
 }

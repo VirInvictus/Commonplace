@@ -2,6 +2,16 @@
 
 Newest first.
 
+## v0.14.7 (2026-12-29): Separate window actions, collections, and file watching
+
+- Separate window commands, collection handling, and file watching from
+  the window's shared state and layout. (#50)
+- Save launch-restore settings after the search settles and flush them
+  on close. (#50)
+- On a successful collection switch, save caret and scroll positions,
+  release the previous collection's undo buffers, and clear its Trash undo.
+  Keep the current collection and its buffers if the new folder cannot load. (#50)
+
 ## v0.14.6 (2026-12-29): Honor CLI options and document the shipped contract
 
 - Export respects `--sort` and `--reverse` even without a search query.

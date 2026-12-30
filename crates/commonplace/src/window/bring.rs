@@ -9,7 +9,8 @@ use commonplace_core::store::{ImportedNote, load_collection};
 use gtk4::prelude::*;
 use gtk4::*;
 
-use super::{Shared, flush_editor, reconcile_and_populate};
+use super::watch::reconcile_and_populate;
+use super::{Shared, flush_editor};
 use crate::bookmarks::Bookmark;
 use crate::{archive, import, pictures};
 
