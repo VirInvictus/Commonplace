@@ -747,6 +747,7 @@ fn help_needs_no_settings_and_no_notes() {
         "append",
         "export",
         "tags",
+        "links",
         "config",
         "scheme",
         "completions",
@@ -761,6 +762,7 @@ fn help_needs_no_settings_and_no_notes() {
             "{page}"
         );
         assert_eq!(page, help(&[verb, "--json", "--help"]), "{verb}");
+        assert_eq!(page, help(&[verb, "-h"]), "{verb}");
         for line in top.lines().chain(page.lines()) {
             assert!(line.chars().count() <= 80, "{line}");
         }
@@ -772,6 +774,12 @@ fn help_needs_no_settings_and_no_notes() {
     }
     let make = help(&["scheme", "make", "--help"]);
     assert!(make.contains("--title TITLE"), "{make}");
+    for action in ["find", "make", "markdownify"] {
+        assert_eq!(
+            help(&["scheme", action, "-h"]),
+            help(&["scheme", action, "--help"])
+        );
+    }
 
     // A wrong call still fails, and says where the help is.
     for argv in [&["search", "--wat"][..], &["frobnicate"], &[]] {
@@ -1058,4 +1066,158 @@ fn a_configured_tilde_uses_the_injected_home() {
     let (exit, stdout, stderr) = sandbox.run(&["cat", "alpha"]);
     assert_eq!((exit, stderr), (Exit::Ok, Vec::new()));
     assert_eq!(stdout, "Alpha\n\nalpha body\n");
+}
+
+#[test]
+fn binary_end_of_options_accepts_flag_shaped_titles_and_queries() {
+    let sandbox = Sandbox::new("end-of-options");
+    let run = |argv: &[&str]| {
+        let result = sandbox.command().args(argv).output().unwrap();
+        assert_eq!(result.status.code(), Some(0), "{argv:?}: {result:?}");
+        assert!(result.stderr.is_empty());
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let path = run(&["new", "--body=options --foo and -h", "--", "--title"]);
+    assert_eq!(path, run(&["open", "--", "--title"]));
+    for query in ["--foo", "-h"] {
+        assert_eq!(run(&["search", "--", query]), "--title\t--title.md\n");
+    }
+    run(&["config", "--set", "saved.1", "--", "--foo"]);
+    assert_eq!(run(&["config", "--get", "saved.1"]), "--foo\n");
+}
+
+#[test]
+fn link_reports_are_ordered_read_only_and_pin_their_json_payloads() {
+    let sandbox = Sandbox::new("link-reports");
+    let source =
+        "Source\n{{Missing}} [[Twin]] {{Twin}} [[Café Notes]] [[Source]]\nA Cafe Notes mention.\n";
+    sandbox.write_note("a.md", source);
+    sandbox.write_note("b.md", "Twin");
+    sandbox.write_note("c.md", "Twin");
+    sandbox.write_note("d.md", "Café Notes");
+    sandbox.write_note("e.md", "Isolated\n{{Café Notes}}");
+
+    for (args, expected) in [
+        (
+            &["links"][..],
+            concat!(
+                "a.md\ttransclusion\tMissing\tbroken\n",
+                "a.md\twiki\tTwin\tambiguous\tb.md\tc.md\n",
+                "a.md\ttransclusion\tTwin\tambiguous\tb.md\tc.md\n",
+            ),
+        ),
+        (
+            &["links", "--broken"],
+            "a.md\ttransclusion\tMissing\tbroken\n",
+        ),
+        (
+            &["links", "--ambiguous"],
+            concat!(
+                "a.md\twiki\tTwin\tambiguous\tb.md\tc.md\n",
+                "a.md\ttransclusion\tTwin\tambiguous\tb.md\tc.md\n",
+            ),
+        ),
+        (
+            &["links", "--orphans"],
+            "Source\ta.md\nTwin\tb.md\nTwin\tc.md\nIsolated\te.md\n",
+        ),
+        (
+            &["links", "--to", "cafe notes"],
+            concat!(
+                "a.md\twiki\tCafé Notes\tresolved\td.md\n",
+                "e.md\ttransclusion\tCafé Notes\tresolved\td.md\n",
+            ),
+        ),
+        (
+            &["links", "--to", "b"],
+            concat!(
+                "a.md\twiki\tTwin\tambiguous\tb.md\tc.md\n",
+                "a.md\ttransclusion\tTwin\tambiguous\tb.md\tc.md\n",
+            ),
+        ),
+        (&["links", "--mentions", "d"], "Source\ta.md\n"),
+        (
+            &["links", "--from", "Isolated"],
+            "e.md\ttransclusion\tCafé Notes\tresolved\td.md\n",
+        ),
+        (&["links", "--from", "Café Notes"], ""),
+        (
+            &["links", "--broken", "--json"],
+            r#"{"verb":"links","ok":true,"report":"broken","count":1,"matches":[{"source":{"title":"Source","path":"a.md"},"kind":"transclusion","label":"Missing","status":"broken","targets":[]}]}"#,
+        ),
+        (
+            &["links", "--from", "Source", "--json"],
+            concat!(
+                r#"{"verb":"links","ok":true,"report":"from","count":5,"matches":["#,
+                r#"{"source":{"title":"Source","path":"a.md"},"kind":"transclusion","label":"Missing","status":"broken","targets":[]},"#,
+                r#"{"source":{"title":"Source","path":"a.md"},"kind":"wiki","label":"Twin","status":"ambiguous","targets":[{"title":"Twin","path":"b.md"},{"title":"Twin","path":"c.md"}]},"#,
+                r#"{"source":{"title":"Source","path":"a.md"},"kind":"transclusion","label":"Twin","status":"ambiguous","targets":[{"title":"Twin","path":"b.md"},{"title":"Twin","path":"c.md"}]},"#,
+                r#"{"source":{"title":"Source","path":"a.md"},"kind":"wiki","label":"Café Notes","status":"resolved","targets":[{"title":"Café Notes","path":"d.md"}]},"#,
+                r#"{"source":{"title":"Source","path":"a.md"},"kind":"wiki","label":"Source","status":"self","targets":[{"title":"Source","path":"a.md"}]}]}"#,
+            ),
+        ),
+        (
+            &["links", "--mentions", "d", "--json"],
+            r#"{"verb":"links","ok":true,"report":"mentions","count":1,"matches":[{"title":"Source","path":"a.md"}]}"#,
+        ),
+    ] {
+        let result = sandbox.command().args(args).output().unwrap();
+        assert_eq!(result.status.code(), Some(0), "{args:?}: {result:?}");
+        assert!(result.stderr.is_empty());
+        assert_eq!(
+            String::from_utf8(result.stdout).unwrap(),
+            expected,
+            "{args:?}"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(sandbox.notes.join("a.md")).unwrap(),
+        source
+    );
+    assert_eq!(fs::read_dir(&sandbox.notes).unwrap().count(), 5);
+}
+
+#[test]
+fn link_reports_distinguish_usage_unresolved_targets_and_scan_warnings() {
+    let sandbox = Sandbox::new("link-errors");
+    sandbox.write_note("A.md", "Twin");
+    sandbox.write_note("B.md", "Twin");
+    fs::write(sandbox.notes.join("unread.md"), [0xff]).unwrap();
+    for (args, code, expected) in [
+        (&["links", "--json"][..], 0, "warning: "),
+        (
+            &["links", "--to", "gone", "--json"],
+            1,
+            "links: no note matches `gone`",
+        ),
+        (
+            &["links", "--from", "Twin"],
+            1,
+            "links: `Twin` matches several notes.",
+        ),
+        (
+            &["links", "--orphans", "--ambiguous"],
+            2,
+            "choose one report per call",
+        ),
+        (
+            &["links", "--mentions", ""],
+            2,
+            "a note title or filename stem is required",
+        ),
+    ] {
+        let result = sandbox.command().args(args).output().unwrap();
+        assert_eq!(result.status.code(), Some(code), "{args:?}: {result:?}");
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(stderr.lines().count(), 1);
+        assert!(stderr.contains(expected), "{args:?}: {stderr}");
+        if code == 0 {
+            assert_eq!(
+                String::from_utf8(result.stdout).unwrap(),
+                "{\"verb\":\"links\",\"ok\":true,\"report\":\"problems\",\"count\":0,\"matches\":[]}"
+            );
+        } else {
+            assert!(result.stdout.is_empty(), "{args:?}");
+        }
+    }
 }

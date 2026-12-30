@@ -13,7 +13,8 @@ plain-text notes. Rust, three-crate workspace, GPL-3.0.
 Status: the engine, CLI, desktop, importers, and packaging have shipped
 (roadmap Phases 0–23). The v0.14 releases cover CLI help and completion,
 note and settings safety, import and preview limits, Trash recovery,
-and editor and CLI fixes. Phase 24 covers the 1.0 audit. Read the
+and editor and CLI fixes. v0.15.0 adds CLI link reports and accepts
+flag-shaped queries. Phase 24 covers the 1.0 audit. Read the
 contract in `spec.md` and the phase plan in `roadmap.md` before any
 code change.
 

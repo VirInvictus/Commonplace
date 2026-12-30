@@ -2,6 +2,16 @@
 
 Newest first.
 
+## v0.15.0 (2026-12-29): Inspect note links from the command line
+
+- Inspect a notebook with `commonplace-cli links`. Report broken and ambiguous
+  wiki links and transclusions, orphan notes, backlinks, outgoing references,
+  and unlinked mentions. The reports work offline and include JSON output and
+  Bash, Zsh, and Fish completion. (#51)
+- Use `--` before arguments that look like options, such as
+  `commonplace-cli search -- --help`. Use `-h` after a verb or scheme action
+  to open its help page. (#42)
+
 ## v0.14.7 (2026-12-29): Separate window actions, collections, and file watching
 
 - Separate window commands, collection handling, and file watching from

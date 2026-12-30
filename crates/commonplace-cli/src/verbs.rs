@@ -5,6 +5,8 @@
 //! failures and failed resolutions where a target was required), 2
 //! usage.
 
+mod links;
+
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -149,6 +151,7 @@ pub fn run_in(env: &Env, invocation: &Invocation) -> VerbOutput {
         Verb::Append => append(env, invocation),
         Verb::Export => export(env, invocation),
         Verb::Tags => tags(env, invocation),
+        Verb::Links => links::run(env, invocation),
         Verb::Cat => cat(env, invocation),
         Verb::Render => render(env, invocation),
         Verb::Config => config(env, invocation),
@@ -264,17 +267,23 @@ fn resolved(store: &Store, query: &str) -> Option<usize> {
     visible.get(position).copied()
 }
 
+fn relative_note_path(store: &Store, index: usize) -> &Path {
+    let path = &store.notes()[index].path;
+    path.strip_prefix(store.folder()).unwrap_or(path)
+}
+
 fn note_record(store: &Store, index: usize) -> Vec<(&'static str, Json)> {
     let note = &store.notes()[index];
-    let relative = note
-        .path
-        .strip_prefix(store.folder())
-        .unwrap_or(&note.path)
-        .to_string_lossy()
-        .into_owned();
     vec![
         ("title", Json::Str(note.display_title().to_owned())),
-        ("path", Json::Str(relative)),
+        (
+            "path",
+            Json::Str(
+                relative_note_path(store, index)
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        ),
     ]
 }
 
@@ -349,12 +358,7 @@ fn search_labeled(env: &Env, invocation: &Invocation, label: &'static str) -> Ve
         let mut lines = Vec::new();
         for index in view {
             let note = &ctx.store.notes()[index];
-            let relative = note
-                .path
-                .strip_prefix(ctx.store.folder())
-                .unwrap_or(&note.path)
-                .to_string_lossy()
-                .into_owned();
+            let relative = relative_note_path(&ctx.store, index).display();
             lines.push(format!("{}\t{}\n", note.display_title(), relative));
         }
         VerbOutput {

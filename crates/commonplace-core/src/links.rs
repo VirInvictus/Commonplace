@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use crate::fold::fold;
 use crate::note::Note;
 
-/// One extracted `[[link]]`: the interior text plus its char span in
+/// One extracted `[[link]]`: the interior text plus its UTF-8 byte span in
 /// the body (start inclusive, end exclusive).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WikiLink {
@@ -241,14 +241,21 @@ impl LinkTargets {
         notes: &'n [Note],
         label: &str,
     ) -> Option<&'n Note> {
-        let folded = fold(label);
-        let LinkTarget::Unique(index) = self.resolve_folded(&folded) else {
+        let LinkTarget::Unique(index) = self.resolve_transclusion(notes, label) else {
             return None;
         };
-        // A stem can disqualify a title match, but a stem alone has
-        // never been enough to embed the body in rendered output.
-        let note = &notes[index];
-        (note.folded_title.as_ref() == folded).then_some(note)
+        Some(&notes[index])
+    }
+
+    fn resolve_transclusion(&self, notes: &[Note], label: &str) -> LinkTarget<'_> {
+        let folded = fold(label);
+        match self.resolve_folded(&folded) {
+            // A stem can disqualify a title match, but a stem alone cannot embed a note.
+            LinkTarget::Unique(index) if notes[index].folded_title.as_ref() != folded => {
+                LinkTarget::Missing
+            }
+            target => target,
+        }
     }
 }
 
@@ -315,6 +322,175 @@ impl LinkIndex {
     }
 }
 
+/// Reference syntax used by the note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReferenceKind {
+    WikiLink,
+    Transclusion,
+}
+
+/// One occurrence in the note arena supplied to [`LinkDiagnostics`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reference<'a> {
+    pub source: usize,
+    pub kind: ReferenceKind,
+    pub label: &'a str,
+    pub target: LinkTarget<'a>,
+}
+
+impl Reference<'_> {
+    pub fn is_self_link(&self) -> bool {
+        self.target == LinkTarget::Unique(self.source)
+    }
+}
+
+/// Offline reports over a notebook snapshot. Building this uses the
+/// same target table as the editor. Bodies are scanned on demand.
+pub struct LinkDiagnostics<'a> {
+    notes: &'a [Note],
+    targets: LinkTargets,
+}
+
+impl<'a> LinkDiagnostics<'a> {
+    pub fn new(notes: &'a [Note]) -> Self {
+        Self {
+            notes,
+            targets: LinkTargets::build(notes),
+        }
+    }
+
+    /// Resolve an exact title or filename stem in this notebook.
+    pub fn resolve(&self, title: &str) -> LinkTarget<'_> {
+        self.targets.resolve(title)
+    }
+
+    pub fn references(&self) -> impl Iterator<Item = Reference<'_>> {
+        (0..self.notes.len()).flat_map(|source| self.from_note(source))
+    }
+
+    pub fn broken(&self) -> impl Iterator<Item = Reference<'_>> {
+        self.references()
+            .filter(|reference| reference.target == LinkTarget::Missing)
+    }
+
+    pub fn ambiguous(&self) -> impl Iterator<Item = Reference<'_>> {
+        self.references()
+            .filter(|reference| matches!(reference.target, LinkTarget::Ambiguous(_)))
+    }
+
+    pub fn from_note(&self, source: usize) -> impl Iterator<Item = Reference<'_>> {
+        self.notes
+            .get(source)
+            .into_iter()
+            .flat_map(move |note| reference_spans(note.body.as_str()))
+            .map(move |(_, kind, label)| {
+                let target = match kind {
+                    ReferenceKind::WikiLink => self.resolve(label),
+                    ReferenceKind::Transclusion => {
+                        self.targets.resolve_transclusion(self.notes, label)
+                    }
+                };
+                Reference {
+                    source,
+                    kind,
+                    label,
+                    target,
+                }
+            })
+    }
+
+    /// Definite and possible references to one note.
+    pub fn backlinks(&self, target: usize) -> impl Iterator<Item = Reference<'_>> {
+        self.references()
+            .filter(move |reference| match reference.target {
+                LinkTarget::Missing => false,
+                LinkTarget::Unique(index) => index == target,
+                LinkTarget::Ambiguous(indexes) => indexes.contains(&target),
+            })
+    }
+
+    /// Notes with no definite reference from another note.
+    pub fn orphans(&self) -> impl Iterator<Item = usize> + '_ {
+        let mut linked = vec![false; self.notes.len()];
+        for reference in self.references() {
+            if let LinkTarget::Unique(target) = reference.target
+                && !reference.is_self_link()
+            {
+                linked[target] = true;
+            }
+        }
+        linked
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, linked)| (!linked).then_some(index))
+    }
+
+    /// Notes containing the target's whole title outside wiki links
+    /// and transclusions. Each note is returned at most once.
+    pub fn unlinked_mentions(&self, target: usize) -> impl Iterator<Item = usize> + '_ {
+        let title = self
+            .notes
+            .get(target)
+            .map(|note| note.folded_title.as_ref());
+        self.notes
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, note)| {
+                let title = title.filter(|title| !title.is_empty() && target != index)?;
+                mentions_outside_references(note.body.as_str(), title).then_some(index)
+            })
+    }
+}
+
+fn reference_spans(body: &str) -> Vec<(std::ops::Range<usize>, ReferenceKind, &str)> {
+    let mut references: Vec<_> = wiki_links(body)
+        .into_iter()
+        .map(|link| {
+            (
+                link.start - 2..link.end + 2,
+                ReferenceKind::WikiLink,
+                &body[link.start..link.end],
+            )
+        })
+        .collect();
+    let mut scan = 0;
+    while let Some((span, name)) = next_transclusion(body, scan) {
+        scan = span.end;
+        references.push((span, ReferenceKind::Transclusion, name));
+    }
+    references.sort_by_key(|(span, _, _)| span.start);
+    references
+}
+
+fn mentions_outside_references(body: &str, title: &str) -> bool {
+    let mut start = 0;
+    for (span, _, _) in reference_spans(body) {
+        if span.start > start && mentions_title(&body[start..span.start], title) {
+            return true;
+        }
+        start = start.max(span.end);
+    }
+    mentions_title(&body[start..], title)
+}
+
+fn mentions_title(text: &str, title: &str) -> bool {
+    let text = fold(text);
+    let in_word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut scan = 0;
+    while let Some(offset) = text[scan..].find(title) {
+        let start = scan + offset;
+        let end = start + title.len();
+        if !text[..start].chars().next_back().is_some_and(in_word)
+            && !text[end..].chars().next().is_some_and(in_word)
+        {
+            return true;
+        }
+        // A rejected occurrence can overlap a whole-title match.
+        scan = start + title.chars().next().expect("nonempty title").len_utf8();
+    }
+    false
+}
+
 fn record_source(sources: &mut Vec<usize>, source: usize) {
     if sources.last() != Some(&source) {
         sources.push(source);
@@ -379,6 +555,78 @@ impl crate::store::Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn note(path: &str, body: &str) -> Note {
+        let title = crate::note::NoteTitle::from_body(body);
+        Note {
+            path: PathBuf::from(path),
+            folded_title: fold(title.as_str()).into_boxed_str(),
+            title,
+            title_override: None,
+            body: crate::note::NoteBody::of(body),
+            created: std::time::UNIX_EPOCH,
+            mtime: std::time::UNIX_EPOCH,
+            size: body.len() as u64,
+        }
+    }
+
+    #[test]
+    fn diagnostics_use_wiki_and_transclusion_resolution_in_document_order() {
+        let notes = [
+            note(
+                "Source.md",
+                "Source\n{{Missing}} [[Missing]] [[same]] {{same}} [[Stem]] {{Stem}} [[Source]]",
+            ),
+            note("One.md", "Same"),
+            note("Two.md", "Same"),
+            note("Stem.md", "Actual title"),
+        ];
+        let diagnostics = LinkDiagnostics::new(&notes);
+        let broken: Vec<_> = diagnostics.broken().map(|r| (r.kind, r.label)).collect();
+        assert_eq!(
+            broken,
+            [
+                (ReferenceKind::Transclusion, "Missing"),
+                (ReferenceKind::WikiLink, "Missing"),
+                (ReferenceKind::Transclusion, "Stem"),
+            ]
+        );
+        let ambiguous: Vec<_> = diagnostics
+            .ambiguous()
+            .map(|r| (r.kind, r.target))
+            .collect();
+        assert_eq!(
+            ambiguous,
+            [
+                (ReferenceKind::WikiLink, LinkTarget::Ambiguous(&[1, 2])),
+                (ReferenceKind::Transclusion, LinkTarget::Ambiguous(&[1, 2])),
+            ]
+        );
+        assert_eq!(diagnostics.backlinks(1).count(), 2);
+        assert_eq!(diagnostics.backlinks(3).count(), 1);
+        assert!(diagnostics.from_note(0).last().unwrap().is_self_link());
+        assert_eq!(diagnostics.orphans().collect::<Vec<_>>(), [0, 1, 2]);
+    }
+
+    #[test]
+    fn mentions_skip_reference_spans_and_require_a_whole_title_in_other_notes() {
+        let notes = [
+            note("target.md", "Café Notes\nCafé Notes mentions itself"),
+            note("linked.md", "Linked\n[[cafe notes]] and {{CAFÉ NOTES}}"),
+            note(
+                "embedded.md",
+                "Embedded\nBefore Cafe Notes, plus [[Café Notes]].",
+            ),
+            note(
+                "compound.md",
+                "Compound\nCafé Notebook, not_Cafe Notes or Café Notes2",
+            ),
+        ];
+        let diagnostics = LinkDiagnostics::new(&notes);
+        assert_eq!(diagnostics.unlinked_mentions(0).collect::<Vec<_>>(), [2]);
+        assert!(diagnostics.unlinked_mentions(999).next().is_none());
+        assert!(mentions_title("Xaba aba aba", "aba aba"));
+    }
 
     // Scanner goldens: contract section 3B, rule for rule.
 

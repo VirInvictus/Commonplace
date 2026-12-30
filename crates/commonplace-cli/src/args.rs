@@ -12,6 +12,7 @@ pub enum Verb {
     Append,
     Export,
     Tags,
+    Links,
     Cat,
     Render,
     Config,
@@ -29,6 +30,7 @@ impl Verb {
             Verb::Append => "append",
             Verb::Export => "export",
             Verb::Tags => "tags",
+            Verb::Links => "links",
             Verb::Cat => "cat",
             Verb::Render => "render",
             Verb::Config => "config",
@@ -38,7 +40,7 @@ impl Verb {
     }
 
     /// In the order help lists them.
-    pub(crate) const ALL: [Verb; 12] = [
+    pub(crate) const ALL: [Verb; 13] = [
         Verb::Search,
         Verb::List,
         Verb::Open,
@@ -48,6 +50,7 @@ impl Verb {
         Verb::Append,
         Verb::Export,
         Verb::Tags,
+        Verb::Links,
         Verb::Config,
         Verb::Scheme,
         Verb::Completions,
@@ -89,6 +92,12 @@ pub struct Flags {
     pub tags: Option<String>,
     pub html: Option<String>,
     pub url: Option<String>,
+    pub broken: bool,
+    pub ambiguous: bool,
+    pub orphans: bool,
+    pub to: Option<String>,
+    pub from: Option<String>,
+    pub mentions: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -151,12 +160,30 @@ pub fn parse(argv: &[String]) -> Result<Invocation, ParseError> {
     let mut rest = &argv[1..];
     while let Some(arg) = rest.first() {
         rest = &rest[1..];
-        if let Some(option) = arg.strip_prefix("--") {
+        if arg == "--" {
+            positionals.extend_from_slice(rest);
+            break;
+        }
+        if arg == "-h" {
+            flags.help = true;
+        } else if let Some(option) = arg.strip_prefix("--") {
             let (flag, joined) = match option.split_once('=') {
                 Some((flag, value)) => (flag, Some(value)),
                 None => (option, None),
             };
-            if joined.is_some() && matches!(flag, "help" | "json" | "reverse" | "stdin" | "set") {
+            if joined.is_some()
+                && matches!(
+                    flag,
+                    "help"
+                        | "json"
+                        | "reverse"
+                        | "stdin"
+                        | "set"
+                        | "broken"
+                        | "ambiguous"
+                        | "orphans"
+                )
+            {
                 return Err(ParseError::UnknownFlag(arg.clone()));
             }
             let mut value = || match joined {
@@ -221,6 +248,12 @@ pub fn parse(argv: &[String]) -> Result<Invocation, ParseError> {
                 "tags" => flags.tags = Some(value()?),
                 "html" => flags.html = Some(value()?),
                 "url" => flags.url = Some(value()?),
+                "broken" => flags.broken = true,
+                "ambiguous" => flags.ambiguous = true,
+                "orphans" => flags.orphans = true,
+                "to" => flags.to = Some(value()?),
+                "from" => flags.from = Some(value()?),
+                "mentions" => flags.mentions = Some(value()?),
                 _ => return Err(ParseError::UnknownFlag(arg.clone())),
             }
         } else {
@@ -253,7 +286,7 @@ fn next_value(flag: &str, rest: &mut &[String]) -> Result<String, ParseError> {
 fn check_positionals(verb: Verb, positionals: &[String]) -> Result<(), ParseError> {
     let (min, max) = match verb {
         Verb::Search | Verb::Export => (0, usize::MAX),
-        Verb::List | Verb::Tags | Verb::Config => (0, 0),
+        Verb::List | Verb::Tags | Verb::Links | Verb::Config => (0, 0),
         Verb::Open | Verb::Cat | Verb::Render | Verb::Append => (1, 1),
         Verb::New => (1, usize::MAX),
         Verb::Completions => (1, 1),
@@ -297,6 +330,16 @@ pub(crate) fn allowed_flags(verb: Verb, action: Option<&str>) -> &'static [&'sta
             "--out",
             "--format",
         ],
+        Verb::Links => &[
+            "--json",
+            "--dir",
+            "--broken",
+            "--ambiguous",
+            "--orphans",
+            "--to",
+            "--from",
+            "--mentions",
+        ],
         Verb::Config => &["--json", "--get", "--set", "--unset"],
         Verb::Completions => &["--json"],
         Verb::Scheme => match action {
@@ -329,6 +372,12 @@ fn given_flags(flags: &Flags) -> impl Iterator<Item = &'static str> {
         ("--tags", flags.tags.is_some()),
         ("--html", flags.html.is_some()),
         ("--url", flags.url.is_some()),
+        ("--broken", flags.broken),
+        ("--ambiguous", flags.ambiguous),
+        ("--orphans", flags.orphans),
+        ("--to", flags.to.is_some()),
+        ("--from", flags.from.is_some()),
+        ("--mentions", flags.mentions.is_some()),
     ]
     .into_iter()
     .filter_map(|(flag, given)| given.then_some(flag))
@@ -377,6 +426,34 @@ fn check_flag_ownership(
             reason: "only one of them per call".to_owned(),
         });
     }
+    if verb == Verb::Links {
+        let reports = [
+            flags.broken,
+            flags.ambiguous,
+            flags.orphans,
+            flags.to.is_some(),
+            flags.from.is_some(),
+            flags.mentions.is_some(),
+        ];
+        if reports.into_iter().filter(|given| *given).count() > 1 {
+            return Err(ParseError::BadFlagValue {
+                flag: "links".to_owned(),
+                reason: "choose one report per call".to_owned(),
+            });
+        }
+        for (flag, title) in [
+            ("--to", &flags.to),
+            ("--from", &flags.from),
+            ("--mentions", &flags.mentions),
+        ] {
+            if title.as_ref().is_some_and(|title| title.trim().is_empty()) {
+                return Err(ParseError::BadFlagValue {
+                    flag: flag.to_owned(),
+                    reason: "a note title or filename stem is required".to_owned(),
+                });
+            }
+        }
+    }
     Ok(())
 }
 
@@ -386,6 +463,19 @@ mod tests {
 
     fn argv(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn option_end_marker_and_short_help_are_distinct() {
+        let invocation = parse(&argv(&["search", "--json", "--", "--foo", "-h", "--"])).unwrap();
+        assert!(invocation.flags.json);
+        assert!(!invocation.flags.help);
+        assert_eq!(invocation.positionals, ["--foo", "-h", "--"]);
+        let help = parse(&argv(&["scheme", "make", "-h"])).unwrap();
+        assert!(help.flags.help);
+        assert_eq!(help.positionals, ["make"]);
+        let config = parse(&argv(&["config", "--set", "saved.0", "--", "--wide"])).unwrap();
+        assert_eq!(config.flags.set, Some(("saved.0".into(), "--wide".into())));
     }
 
     #[test]

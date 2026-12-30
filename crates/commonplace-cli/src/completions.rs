@@ -41,7 +41,7 @@ fn bash() -> String {
     let flags: String = calls()
         .map(|(verb, action, flags)| {
             let action = action.unwrap_or("*");
-            let flags = flags.join(" ");
+            let flags = flags.join(" ") + " -h";
             format!("        {}:{action}) words=\"{flags}\" ;;\n", verb.name())
         })
         .collect();
@@ -57,9 +57,9 @@ fn bash() -> String {
         --format) words="{FORMATS}" ;;
         --saved) words="{SLOTS}" ;;
         *) case "$COMP_CWORD:${{COMP_WORDS[1]}}" in
-            1:*) words="{verbs} --help --version" ;;
-            2:completions) words="{SHELLS} --help" ;;
-            2:scheme) words="{actions} --help" ;;
+            1:*) words="{verbs} -h --help --version" ;;
+            2:completions) words="{SHELLS} -h --help" ;;
+            2:scheme) words="{actions} -h --help" ;;
         esac ;;
     esac
     [ -n "$words" ] || case "${{COMP_WORDS[1]}}:${{COMP_WORDS[2]}}" in
@@ -89,7 +89,7 @@ fn zsh() -> String {
                 .into_iter()
                 .map(|name| zsh_quoted(&format!("{name}:{}", flag(name).1)))
                 .collect();
-            let flags = flags.join(" ");
+            let flags = flags.join(" ") + " '-h:Show this help'";
             format!("        {}:{action}) choices=({flags}) ;;\n", verb.name())
         })
         .collect();
@@ -107,10 +107,10 @@ _commonplace_cli() {{
         2:*)
             choices=({verbs})
             _describe 'verb' choices
-            compadd -- --help --version
+            compadd -- -h --help --version
             return ;;
-        3:completions) compadd -- {SHELLS} --help; return ;;
-        3:scheme) compadd -- {actions} --help; return ;;
+        3:completions) compadd -- {SHELLS} -h --help; return ;;
+        3:scheme) compadd -- {actions} -h --help; return ;;
     esac
     case "$words[2]:$words[3]" in
 {flags}    esac
@@ -136,6 +136,10 @@ fn fish() -> String {
     let line =
         |when: &str, rest: String| format!("complete -c commonplace-cli -n '{when}' {rest}\n");
     let mut out = String::new();
+    out += &line(
+        "__fish_use_subcommand",
+        "-s h -l help -d 'Show this help'".to_owned(),
+    );
     for verb in Verb::ALL {
         let about = fish_quoted(about(verb));
         out += &line(
@@ -168,7 +172,11 @@ fn fish() -> String {
                 _ => " -x".to_owned(),
             };
             let long = name.trim_start_matches('-');
-            out += &line(&when, format!("-l {long}{takes} -d {}", fish_quoted(about)));
+            let short = if name == "--help" { " -s h" } else { "" };
+            out += &line(
+                &when,
+                format!("-l {long}{short}{takes} -d {}", fish_quoted(about)),
+            );
         }
     }
     out

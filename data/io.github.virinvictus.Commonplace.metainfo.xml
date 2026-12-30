@@ -68,6 +68,11 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.15.0" date="2026-12-29">
+      <description>
+        <p>Inspect wiki links and transclusions with offline CLI reports.</p>
+      </description>
+    </release>
     <release version="0.14.7" date="2026-12-29">
       <description>
         <p>Release inactive collection buffers and simplify launch-restore saves.</p>

@@ -318,22 +318,22 @@ existing CLI writers preserve them without changing their folder.
 
 The CLI is the scriptable half. The verb surface (additive from 1.0,
 spec §7): `search`, `list`, `open`, `new`, `append`, `export`, `tags`,
-`cat`, `render`, `config`, plus two [CP] additions pinned at the CLI
-phase: `completions` (shell completion scripts) and `scheme` (the
-find/make/markdownify route entry points sharing Phase 18's routes).
-Arg parsing is hand-rolled stdlib; a parser crate would be a deliberate
-decision, not an accident.
+`cat`, `render`, `config`, `completions` (shell completion scripts),
+`scheme` (find/make/markdownify), and `links` (read-only link reports).
+Argument parsing uses the standard library.
 
 Value-taking options require a value before the next long option. Use
-`--option=value` for a single value that begins with `--`, or
-`--set KEY -- VALUE` for an option-shaped config value. The note
+`--option=value` for a single value that begins with `--`. A bare
+`--` ends option parsing and treats the remaining words as arguments.
+In `--set KEY -- VALUE`, the marker still introduces the single
+literal config value. The note
 content options are `new --body` and `append --text`; both verbs also
 take `--stdin` as a content source. Each verb and `scheme` action
 accepts only the options it uses, and `config` one operation per call.
 Anything else is a usage error before a file is touched.
 
-`--help` (or `-h`) alone prints the verbs, and `--help` after a verb or
-a `scheme` action prints its page. Help exits 0 as plain text and reads
+`--help` and `-h` print the verbs. Either option after a verb or
+`scheme` action prints its page. Help exits 0 as plain text and reads
 neither the config nor the notes. Help and the completion scripts take
 their options from the parser's own table.
 
@@ -342,7 +342,20 @@ the first whose title begins with the text, by the selection rule of
 the search field (row 17), never one that only contains it.
 The path of a single note is the notes folder as given joined with the
 file, so a relative `--dir` gives a relative path. `search` and `list`
-give paths inside the notes folder. `scheme find` requires a nonblank query.
+give paths inside the notes folder, as does `links`. `scheme find`
+requires a nonblank query.
+
+`links` reports wiki links and transclusions in note path and text order.
+Use at most one report option per call. Without one, the report
+includes broken and ambiguous references. `--broken` and `--ambiguous`
+select those individually. `--to TITLE` includes definite and possible
+backlinks. `--from TITLE` lists outgoing references, including links
+to the note itself. `--orphans` lists notes with no definite reference
+from another note. `--mentions TITLE` lists other notes containing the
+whole title outside wiki links and transclusions. Title matches fold case
+and diacritics. A title argument resolves by exact display title or file
+stem. An unresolved or ambiguous title argument exits 1. An empty
+report exits 0, as does a report containing findings.
 
 Bare `export` uses path order. A query or an explicit `--sort` or
 `--reverse` uses the same ordering rules as `search`. Export assigns
@@ -350,7 +363,7 @@ filename collision suffixes in that order.
 
 - **Exit codes** (house exit-taxonomy style, pinned at Phase 8):
   **0** success, including an empty result when empty is a valid
-  answer (report verbs: `search`, `list`, `tags`, `export`);
+  answer (report verbs: `search`, `list`, `tags`, `export`, `links`);
   **1** trouble: runtime failures (store or I/O errors) and failed
   resolutions where a target was required (`open`, `cat`, `render`,
   `append` against a query that matches nothing); **2** usage error
@@ -371,6 +384,14 @@ filename collision suffixes in that order.
   integer `count` and a `tags` array with a string `tag` and an
   integer `notes` count in each row. `export` returns integer counts
   `written` and `skipped` and a string `out_dir`.
+  `links` returns `report` (`problems`, `broken`, `ambiguous`, `orphans`,
+  `to`, `from`, or `mentions`), an integer `count`, and a `matches` array.
+  Orphan and mention rows contain `title` and `path`. Reference rows
+  contain a `source` note object (`title`, `path`), `kind` (`wiki` or
+  `transclusion`), `label` (the reference text without delimiters),
+  `status` (`broken`, `ambiguous`, `resolved`, or `self`), and a `targets`
+  array of note objects. Plain reference output is tab-separated with
+  source path, kind, label, status, and any target paths.
   `open`, `new`, and `append` return `path`; `cat` returns `body`;
   `render` returns `html`. `completions` returns `shell` and `script`.
   `scheme find` and `scheme make` return `action` and `path`.

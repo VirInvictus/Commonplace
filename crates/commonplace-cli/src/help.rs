@@ -24,7 +24,22 @@ pub(crate) fn flag(name: &str) -> (&'static str, &'static str) {
         "--get" => ("KEY", "Print one setting"),
         "--set" => ("KEY VALUE", "Change a setting"),
         "--unset" => ("KEY", "Remove a setting"),
-        "--help" => ("", "Show this help"),
+        "--broken" => ("", "Find references that cannot resolve"),
+        "--ambiguous" => ("", "Find references with several possible targets"),
+        "--orphans" => (
+            "",
+            "List notes without a definite reference from another note",
+        ),
+        "--to" => (
+            "TITLE",
+            "List references to a note, including possible references",
+        ),
+        "--from" => ("TITLE", "List references written in a note"),
+        "--mentions" => (
+            "TITLE",
+            "List notes that mention a title outside references",
+        ),
+        "--help" => ("", "Show this help (also -h)"),
         _ => unreachable!("every option of a verb is described"),
     }
 }
@@ -40,6 +55,7 @@ pub(crate) fn about(verb: Verb) -> &'static str {
         Verb::Append => "Add text to the end of a note",
         Verb::Export => "Write notes to a folder as text or HTML",
         Verb::Tags => "List the tags and how many notes have each",
+        Verb::Links => "Inspect wiki links and transclusions",
         Verb::Config => "Show or change the settings",
         Verb::Scheme => "Do what a commonplace:// link does",
         Verb::Completions => "Print a completion script for a shell",
@@ -122,6 +138,18 @@ takes no words of its own.",
             &["export --format html --out ~/exports tag:essay"],
         ),
         Verb::Tags => ("", vec![], &["tags"]),
+        Verb::Links => (
+            "",
+            vec![
+                "Choose one report. The default lists broken and ambiguous references.",
+                "TITLE is an exact title or filename stem. Case and accents are ignored.",
+            ],
+            &[
+                "links --orphans",
+                "links --to \"Black holes\"",
+                "links --mentions \"Black holes\" --json",
+            ],
+        ),
         Verb::Config => (
             "",
             vec![
@@ -195,8 +223,8 @@ Usage: commonplace-cli VERB [WORDS] [OPTIONS]
 Verbs:
 {verbs}
 Options:
-  --help     Show this help, or a verb's: commonplace-cli search --help
-  --version  Show the version
+  -h, --help  Show this help, or a verb's: commonplace-cli search -h
+  --version   Show the version
 
 Settings are in ~/.config/commonplace/config.toml, or in the file that
 COMMONPLACE_CONFIG names.

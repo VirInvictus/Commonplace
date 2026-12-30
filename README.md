@@ -299,8 +299,10 @@ instead: a second launch brings the running window forward.
 `commonplace-cli` is the scriptable half. The verb comes first, flags
 after the verb name. Exit codes: 0 success (empty results included),
 1 trouble (runtime failures, failed resolutions), 2 usage.
-`commonplace-cli --help` lists the verbs, and `commonplace-cli search
---help` explains one. Help works offline and without a notes folder.
+`commonplace-cli --help` lists the verbs. Use `--help` or `-h` after a
+verb or scheme action for its own help. Help works offline without a
+notes folder. Use `--` before a query or title that begins with a flag,
+as in `commonplace-cli search -- --help`.
 
 ```sh
 # One field, one query; the empty query lists everything.
@@ -313,6 +315,8 @@ commonplace-cli append "fresh" --text "more"
 commonplace-cli cat "alpha"
 commonplace-cli render "alpha"                    # Markdown -> HTML
 commonplace-cli tags
+commonplace-cli links --orphans
+commonplace-cli links --to "Fresh Note"
 commonplace-cli export --format html --out ~/exports
 commonplace-cli config --set notes_dir ~/Documents/Notes
 commonplace-cli config --get notes_dir
@@ -336,7 +340,15 @@ commonplace-cli open --dir notes alpha     # no note matches, exit code 1
 
 Paths from `open`, `new`, and `append --json` begin with the notes
 folder as it was given, so a relative `--dir` gives a relative path.
-`search` and `list` print paths inside the notes folder.
+`search`, `list`, and `links` print paths inside the notes folder.
+
+Use `links` to find broken and ambiguous wiki links and transclusions.
+Choose `--broken` or `--ambiguous` for one of those reports, or
+`--orphans` for notes that no other note definitely links to.
+`--to TITLE` includes possible backlinks, `--from TITLE` shows outgoing
+references, and `--mentions TITLE` finds the title in text outside
+wiki links and transclusions. Give the exact title or filename stem
+when choosing a note. Inspect a report with `--json` for scripts.
 
 Every verb takes `--json` and prints exactly one envelope
 (`{"verb":...,"ok":true,...}`) on success. Errors go to stderr.
