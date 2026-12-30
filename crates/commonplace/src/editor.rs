@@ -81,6 +81,8 @@ pub struct Editor {
     word_count: gtk4::Label,
     scroll: gtk4::ScrolledWindow,
     scratch: sourceview5::Buffer,
+    composing: Rc<Cell<bool>>,
+    numbering: Rc<ListNumbering>,
     documents: HashMap<PathBuf, Document>,
     active: Option<PathBuf>,
     failed: Option<PathBuf>,
@@ -159,6 +161,9 @@ impl Editor {
         pane.append(&overlay);
         pane.append(&linked.root);
         pane.append(&foot);
+        let composing = Rc::new(Cell::new(false));
+        let preedit = composing.clone();
+        view.connect_preedit_changed(move |_, text| preedit.set(!text.is_empty()));
         Self {
             view,
             pane,
@@ -175,6 +180,8 @@ impl Editor {
             word_count,
             scroll,
             scratch,
+            composing,
+            numbering: Rc::default(),
             documents: HashMap::new(),
             active: None,
             failed: None,
@@ -212,6 +219,10 @@ impl Editor {
 
     pub fn active_path(&self) -> Option<&Path> {
         self.active.as_deref()
+    }
+
+    pub fn is_composing(&self) -> bool {
+        self.composing.get()
     }
 
     /// Return a newly attached buffer for the window to connect. A
@@ -396,6 +407,14 @@ impl Editor {
     /// Flush all dirty buffers. Each write uses the snapshot taken
     /// when that buffer was loaded or last saved successfully.
     pub fn flush(&mut self, store: &mut Store) -> bool {
+        if let Some(buffer) = self.numbering.finish()
+            && let Ok(buffer) = buffer.downcast::<sourceview5::Buffer>()
+        {
+            self.page.style(&buffer);
+            if self.view.buffer() == buffer {
+                self.update_word_count(&buffer);
+            }
+        }
         self.failed = None;
         let mut saved = true;
         for (path, doc) in &mut self.documents {
@@ -599,18 +618,45 @@ fn renumber_and_end_action(buffer: &gtk4::TextBuffer) {
     buffer.end_user_action();
 }
 
+#[derive(Default)]
+struct ListNumbering {
+    timer: Debounce,
+    pending: RefCell<Option<gtk4::TextBuffer>>,
+}
+
+impl ListNumbering {
+    fn defer(self: &Rc<Self>, buffer: gtk4::TextBuffer) {
+        *self.pending.borrow_mut() = Some(buffer);
+        let weak = Rc::downgrade(self);
+        self.timer.schedule(Duration::from_millis(50), move || {
+            if let Some(numbering) = weak.upgrade() {
+                numbering.finish();
+            }
+        });
+    }
+
+    fn finish(&self) -> Option<gtk4::TextBuffer> {
+        self.timer.cancel();
+        let buffer = self.pending.borrow_mut().take()?;
+        renumber_and_end_action(&buffer);
+        Some(buffer)
+    }
+}
+
 pub fn wire_editing(
-    view: &sourceview5::View,
+    editor: &Editor,
     prefs: Rc<RefCell<Prefs>>,
     titles: impl Fn() -> Vec<String> + 'static,
     follow: impl Fn(&str) + 'static,
 ) {
+    let view = &editor.view;
     let follow = Rc::new(follow);
     let follow_click = follow.clone();
     let history = RefCell::new(Vec::<Range<usize>>::new());
     let last = RefCell::new(None::<(gtk4::TextBuffer, Range<usize>)>);
-    let timer = Debounce::default();
-    let numbering_buffer = Rc::new(RefCell::new(None::<gtk4::TextBuffer>));
+    let composing = editor.composing.clone();
+    let numbering = editor.numbering.clone();
+    let scratch = editor.scratch.downgrade();
     let controller = gtk4::EventControllerKey::new();
     controller.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let weak = view.downgrade();
@@ -618,19 +664,18 @@ pub fn wire_editing(
         let Some(view) = weak.upgrade() else {
             return Propagation::Proceed;
         };
+        // Let the text view's own input method process composition.
+        // Dead keys and Compose are never Markdown commands.
+        if !view.is_editable() || composing.get() {
+            return Propagation::Proceed;
+        }
+        numbering.finish();
         let prefs = prefs.borrow();
         let auto_pair = prefs.auto_pair;
         let ctrl = mods.contains(ModifierType::CONTROL_MASK);
         let alt = mods.contains(ModifierType::ALT_MASK);
         let shift = mods.contains(ModifierType::SHIFT_MASK);
         let buffer = view.buffer();
-        if let Some(previous) = numbering_buffer.borrow_mut().take() {
-            timer.cancel();
-            renumber_and_end_action(&previous);
-        }
-        if !view.is_editable() {
-            return Propagation::Proceed;
-        }
         let structured = matches!(
             key,
             Key::Return
@@ -665,7 +710,9 @@ pub fn wire_editing(
         if !structured {
             return Propagation::Proceed;
         }
-        if buffer.char_count() == 0 {
+        // The scratch buffer creates a note on normal text input.
+        // An empty buffer already backed by a note is editable.
+        if buffer.char_count() == 0 && scratch.upgrade().is_some_and(|scratch| scratch == buffer) {
             return Propagation::Proceed;
         }
         let text = buffer_text(&buffer);
@@ -772,13 +819,7 @@ pub fn wire_editing(
         }
         apply(&buffer, text, edit);
         if renumber {
-            *numbering_buffer.borrow_mut() = Some(buffer);
-            let pending = numbering_buffer.clone();
-            timer.schedule(Duration::from_millis(50), move || {
-                if let Some(buffer) = pending.borrow_mut().take() {
-                    renumber_and_end_action(&buffer);
-                }
-            });
+            numbering.defer(buffer);
         }
         Propagation::Stop
     });
@@ -816,6 +857,54 @@ pub fn wire_editing(
         }
     });
     view.add_controller(click);
+}
+
+#[cfg(test)]
+mod editing_tests {
+    use super::*;
+
+    #[test]
+    fn formatting_and_pairs_accept_an_empty_note() {
+        let prefs = Prefs::default();
+        for (left, right) in [
+            (prefs.bold.as_str(), prefs.bold.as_str()),
+            (prefs.italic.as_str(), prefs.italic.as_str()),
+            ("~~", "~~"),
+            ("[", "]()"),
+            ("[[", "]]"),
+        ] {
+            let edit = markdown::wrap("", 0..0, left, right);
+            assert_eq!(edit.text, format!("{left}{right}"));
+            assert_eq!(edit.select, left.len()..left.len());
+        }
+        assert_eq!(markdown::pair("", 0..0, '(').unwrap().text, "()");
+        assert_eq!(markdown::heading("", 0..0, true).text, "# ");
+        assert_eq!(markdown::quote("", 0..0, false).text, "> ");
+    }
+
+    #[test]
+    fn pending_numbering_finishes_before_a_snapshot_and_undoes_as_one_edit() {
+        let buffer = glib::Object::new::<gtk4::TextBuffer>();
+        buffer.set_enable_undo(true);
+        buffer.set_text("1. first\n2. last");
+        let baseline = buffer_text(&buffer);
+        buffer.begin_user_action();
+        buffer.insert(&mut buffer.iter_at_line(1).unwrap(), "2. added\n");
+        buffer.place_cursor(&buffer.iter_at_line(1).unwrap());
+        let numbering = ListNumbering::default();
+        *numbering.pending.borrow_mut() = Some(buffer.clone());
+
+        assert_eq!(
+            numbering
+                .finish()
+                .map(|buffer| buffer_text(&buffer))
+                .as_deref(),
+            Some("1. first\n2. added\n3. last")
+        );
+        assert!(numbering.finish().is_none());
+        buffer.undo();
+        assert_eq!(buffer_text(&buffer), baseline);
+    }
 }
 
 pub fn launch_external(

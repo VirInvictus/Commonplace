@@ -199,6 +199,11 @@ undo history. A clean open buffer may reload external edits once
 input-method composition ends. The external editor receives the note
 file directly, and the normal watcher reads its changes.
 
+Markdown shortcuts leave active input-method composition to GTK and
+work in empty notes. A save finishes any pending list renumbering
+before it takes the text from the buffer. The list edit and its
+renumbering share one undo step.
+
 ### The page
 
 A note is set, not just shown. The rules are the same for the editor

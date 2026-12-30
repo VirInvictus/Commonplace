@@ -111,7 +111,6 @@ struct State {
     autosave: Debounce,
     restyle: Debounce,
     config_wait: Debounce,
-    composing: bool,
     deferred_reconcile: bool,
 }
 
@@ -369,7 +368,6 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
             autosave: Debounce::default(),
             restyle: Debounce::default(),
             config_wait: Debounce::default(),
-            composing: false,
             deferred_reconcile: false,
         })
     });
@@ -378,7 +376,7 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
     let weak = Rc::downgrade(&state);
     let follow = weak.clone();
     editor::wire_editing(
-        &editor_view,
+        &state.borrow().editor,
         prefs,
         move || {
             weak.upgrade().map_or_else(Vec::new, |state| {
@@ -530,8 +528,7 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
             let Ok(mut borrowed) = state.try_borrow_mut() else {
                 return;
             };
-            borrowed.composing = !preedit.is_empty();
-            let refresh = !borrowed.composing && std::mem::take(&mut borrowed.deferred_reconcile);
+            let refresh = preedit.is_empty() && std::mem::take(&mut borrowed.deferred_reconcile);
             drop(borrowed);
             if refresh {
                 glib::idle_add_local_once(move || reconcile_and_populate(&state));
@@ -611,7 +608,7 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
                 search.select_region(0, -1);
             } else if key == Key::Escape
                 && state.borrow().editor.view.has_focus()
-                && !state.borrow().composing
+                && !state.borrow().editor.is_composing()
             {
                 let actions = state.borrow_mut().field.on_escape();
                 apply_actions(&state, actions);
@@ -834,7 +831,7 @@ fn reason(error: &std::io::Error) -> String {
 fn reconcile_and_populate(state: &Shared) {
     {
         let mut borrowed = state.borrow_mut();
-        if borrowed.composing {
+        if borrowed.editor.is_composing() {
             borrowed.deferred_reconcile = true;
             return;
         }

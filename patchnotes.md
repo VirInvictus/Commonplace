@@ -2,6 +2,14 @@
 
 Newest first.
 
+## v0.14.5 (2026-12-29): Keep input methods and list edits working
+
+- Let GTK handle keys while an input method is composing, including
+  dead-key sequences. (#34)
+- Apply Markdown formatting and auto-pairing in empty notes. (#34)
+- Finish numbering a list before saving or switching notes, and keep
+  the edit and its renumbering in one undo step. (#34)
+
 ## v0.14.4 (2026-12-29): Restore trashed notes and keep desktop settings in sync
 
 - Restore each available note when undoing a move to the Trash.
