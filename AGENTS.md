@@ -14,7 +14,8 @@ Status: the engine, CLI, desktop, importers, and packaging have shipped
 (roadmap Phases 0–23). The v0.14 releases cover CLI help and completion,
 note and settings safety, import and preview limits, Trash recovery,
 and editor and CLI fixes. v0.15.0 adds CLI link reports and accepts
-flag-shaped queries. Phase 24 covers the 1.0 audit. Read the
+flag-shaped queries. v0.16.0 adds read-only draft review and keyboard
+navigation between search matches. Phase 24 covers the 1.0 audit. Read the
 contract in `spec.md` and the phase plan in `roadmap.md` before any
 code change.
 

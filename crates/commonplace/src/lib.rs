@@ -9,6 +9,7 @@ mod archive;
 mod bookmarks;
 mod collections;
 pub mod discard;
+mod draft_review;
 mod editor;
 pub mod field;
 mod files;

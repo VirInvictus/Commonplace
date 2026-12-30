@@ -104,6 +104,7 @@ pub(super) fn install_actions(
         search.grab_focus();
     });
     plain("external", open_external);
+    plain("review-draft", review_draft);
     plain("save-html", save_html);
     plain("preferences", settings::show);
     plain("add-page", routes::ask_page);
@@ -301,6 +302,13 @@ fn remember(state: &Shared, key: &str, value: Option<String>) {
     state.borrow_mut().config.set_extra(key, value);
     if let Err(error) = save_settings(state) {
         eprintln!("commonplace: settings: {error}");
+    }
+}
+
+fn review_draft(state: &Shared, parent: &ApplicationWindow) {
+    let review = state.borrow().editor.draft_for_review();
+    if let Some((path, draft)) = review {
+        crate::draft_review::show(parent, &path, draft);
     }
 }
 

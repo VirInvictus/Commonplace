@@ -12,6 +12,7 @@ const KEYS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl Up  Down", "Go to the first or last note"),
             ("Ctrl U", "Clear the search field"),
             ("Tab", "Go to the page"),
+            ("F3  Shift F3", "Next or previous match on the page"),
             ("Esc", "Clear and start over"),
             ("Ctrl D", "Deselect, keep the search"),
             ("Alt Left", "Back to where a link was followed"),

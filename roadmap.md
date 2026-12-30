@@ -418,6 +418,7 @@ last three batches into five and added the design pass that leads them.
 | v0.14.6 | - | CLI option and diagnostic fixes, config and rename coverage, and documentation (#24, #36, #45, #46, #47, #48) (shipped 2026-12-29) |
 | v0.14.7 | - | Window actions, collection switching, and file-watcher refactor (#50) (shipped 2026-12-29) |
 | v0.15.0 | - | Read-only CLI link reports, option terminator, and verb-level short help (#42, #51) (shipped 2026-12-29) |
+| v0.16.0 | - | Read-only draft review and keyboard navigation between search matches (#16, #52) (shipped 2026-12-29) |
 | v1.0.0 | 24 | the parity audit and the contract-is-the-promise release; **M3** |
 
 Two flow facts already settled by the engine arc: tags and GitHub

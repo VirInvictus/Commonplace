@@ -2,6 +2,15 @@
 
 Newest first.
 
+## v0.16.0 (2026-12-29): Review conflicting drafts and jump between search matches
+
+- Choose **Review draft** to compare a retained draft with the disk file.
+  Refresh the disk view after another change or deletion, then close the
+  comparison or save the draft as a separate note. (#16)
+- Searches keep their highlights in the editor and show the first match
+  when none are visible. Use F3 and Shift+F3 to step through matches.
+  Opening a note with an empty search still restores its saved position. (#52)
+
 ## v0.15.0 (2026-12-29): Inspect note links from the command line
 
 - Inspect a notebook with `commonplace-cli links`. Report broken and ambiguous

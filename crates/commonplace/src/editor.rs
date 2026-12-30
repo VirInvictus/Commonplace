@@ -1,6 +1,8 @@
 //! A GtkSourceBuffer per visited note keeps undo and selection with
 //! the note. The window owns the save timer and reconciles the store.
 
+mod search;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -17,6 +19,7 @@ use commonplace_core::config::Config;
 use commonplace_core::note::Note;
 use commonplace_core::store::Store;
 
+use crate::draft_review::{Excerpt, REVIEW_LIMIT};
 use crate::linked::LinkedLine;
 use crate::markdown::{self, Edit};
 use crate::page::Page;
@@ -68,6 +71,7 @@ pub struct Editor {
     pub view: sourceview5::View,
     pub pane: gtk4::Box,
     pub recover: gtk4::Button,
+    review: gtk4::Button,
     /// Takes back what the last notice reported.
     pub undo: gtk4::Button,
     pub tags: Rc<TagLine>,
@@ -83,6 +87,7 @@ pub struct Editor {
     scratch: sourceview5::Buffer,
     composing: Rc<Cell<bool>>,
     numbering: Rc<ListNumbering>,
+    search: search::Navigation,
     documents: HashMap<PathBuf, Document>,
     active: Option<PathBuf>,
     failed: Option<PathBuf>,
@@ -135,6 +140,9 @@ impl Editor {
         let foot = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
         foot.add_css_class("cp-foot");
         pane.set_width_request(300);
+        let review = gtk4::Button::with_label("Review draft");
+        review.set_action_name(Some("win.review-draft"));
+        review.set_visible(false);
         let recover = gtk4::Button::with_label("Save draft as a copy");
         recover.set_visible(false);
         let word_count = gtk4::Label::new(None);
@@ -147,7 +155,7 @@ impl Editor {
         status.set_xalign(0.0);
         status.set_selectable(true);
         status.set_visible(false);
-        for button in [&recover, &undo] {
+        for button in [&review, &recover, &undo] {
             button.set_valign(gtk4::Align::Center);
         }
         tags.root.set_hexpand(true);
@@ -156,6 +164,7 @@ impl Editor {
         foot.append(&tags.root);
         foot.append(&status);
         foot.append(&undo);
+        foot.append(&review);
         foot.append(&recover);
         foot.append(&word_count);
         pane.append(&overlay);
@@ -168,6 +177,7 @@ impl Editor {
             view,
             pane,
             recover,
+            review,
             undo,
             tags,
             linked,
@@ -182,6 +192,7 @@ impl Editor {
             scratch,
             composing,
             numbering: Rc::default(),
+            search: search::Navigation::default(),
             documents: HashMap::new(),
             active: None,
             failed: None,
@@ -237,6 +248,7 @@ impl Editor {
         let switched = path != self.active_path();
         if switched {
             self.remember_scroll();
+            self.search.reset();
         }
         let Some(note) = note else {
             self.active = None;
@@ -330,7 +342,7 @@ impl Editor {
         if let Some(path) = &self.active
             && let Some(doc) = self.documents.get_mut(path)
         {
-            doc.scroll = self.scroll.vadjustment().value();
+            doc.scroll = self.search.saved_scroll(self.scroll.vadjustment().value());
         }
     }
 
@@ -376,8 +388,34 @@ impl Editor {
             .as_ref()
             .and_then(|path| self.documents.get(path))
         {
-            self.page.mark_found(&document.buffer, needles);
+            self.search.update(
+                &self.page,
+                &self.view,
+                &document.buffer,
+                &self.scroll.vadjustment(),
+                needles,
+            );
         }
+    }
+
+    pub fn match_jump(
+        &self,
+        needles: &[String],
+        backwards: bool,
+    ) -> Option<(sourceview5::View, i32)> {
+        let document = self
+            .active
+            .as_ref()
+            .and_then(|path| self.documents.get(path))?;
+        if self.is_composing() {
+            return None;
+        }
+        let offset = self.search.jump(&document.buffer, needles, backwards)?;
+        Some((self.view.clone(), offset))
+    }
+
+    pub fn note_edited(&self) {
+        self.search.edited();
     }
 
     /// Report a problem.
@@ -453,7 +491,20 @@ impl Editor {
             self.status.set_visible(!saved);
         }
         self.recover.set_visible(!saved);
+        self.review.set_visible(!saved);
         saved
+    }
+
+    pub fn draft_for_review(&self) -> Option<(PathBuf, Excerpt)> {
+        let path = self.failed.as_ref()?;
+        let draft = &self.documents.get(path)?.buffer;
+        let limit = REVIEW_LIMIT as i32;
+        let end = draft.iter_at_offset(draft.char_count().min(limit));
+        let text = draft.text(&draft.start_iter(), &end, true);
+        Some((
+            path.clone(),
+            Excerpt::draft(text.to_string(), draft.char_count() > limit),
+        ))
     }
 
     pub fn recover(&mut self, store: &mut Store) -> bool {

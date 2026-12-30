@@ -588,6 +588,12 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
             let control = gdk::ModifierType::CONTROL_MASK;
             let shift = gdk::ModifierType::SHIFT_MASK;
             let held = mods & (control | shift | gdk::ModifierType::ALT_MASK);
+            if key == Key::F3
+                && (held.is_empty() || held == shift)
+                && jump_to_match(&state, held == shift)
+            {
+                return glib::Propagation::Stop;
+            }
             if held.contains(control)
                 && !held.contains(gdk::ModifierType::ALT_MASK)
                 && let Some(digit) = digit_key(controller, key)
@@ -618,19 +624,6 @@ pub fn build(app: &Application, folder: PathBuf) -> gtk4::ApplicationWindow {
             glib::Propagation::Stop
         });
         window.add_controller(controller);
-    }
-
-    {
-        let weak = Rc::downgrade(&state);
-        let focus = EventControllerFocus::new();
-        focus.connect_enter(move |_| {
-            if let Some(state) = weak.upgrade()
-                && let Ok(state) = state.try_borrow()
-            {
-                state.editor.mark_found(&[]);
-            }
-        });
-        editor_view.add_controller(focus);
     }
 
     // Typing while the list is focused forwards to the field
@@ -962,15 +955,29 @@ fn refresh_editor(state: &Shared) {
     // A page without a note takes text only when it can become one.
     let may_create = selection.selection().size() == 0 && !field.new_title().is_empty();
     let buffer = editor.show(note, config, may_create);
-    if !borrowed.editor.view.has_focus() {
-        borrowed.editor.mark_found(&borrowed.needles);
-    }
+    borrowed.editor.mark_found(&borrowed.needles);
     drop(borrowed);
     if let Some(buffer) = buffer {
         connect_editor_buffer(state, &buffer);
     }
     describe(state);
     schedule_preview(state);
+}
+
+fn jump_to_match(state: &Shared, backwards: bool) -> bool {
+    let jump = {
+        let borrowed = state.borrow();
+        borrowed.editor.match_jump(&borrowed.needles, backwards)
+    };
+    let Some((view, offset)) = jump else {
+        return false;
+    };
+    let buffer = view.buffer();
+    let mut iter = buffer.iter_at_offset(offset);
+    view.grab_focus();
+    buffer.place_cursor(&iter);
+    view.scroll_to_iter(&mut iter, 0.05, true, 0.0, 0.25);
+    true
 }
 
 fn schedule_preview(state: &Shared) {
@@ -1053,6 +1060,7 @@ fn connect_editor_buffer(state: &Shared, buffer: &sourceview5::Buffer) {
             apply_actions(&state, actions);
             return;
         }
+        borrowed.editor.note_edited();
         let weak = Rc::downgrade(&state);
         borrowed
             .autosave
@@ -1071,6 +1079,7 @@ fn connect_editor_buffer(state: &Shared, buffer: &sourceview5::Buffer) {
                     borrowed.editor.page.style(&buffer);
                     if borrowed.editor.view.buffer() == buffer {
                         borrowed.editor.update_word_count(&buffer);
+                        borrowed.editor.mark_found(&borrowed.needles);
                     }
                 }
             });

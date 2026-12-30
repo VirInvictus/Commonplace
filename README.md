@@ -145,6 +145,10 @@ page, and the excerpt under each title moves to the match. When your
 text begins a title, the rest of the title fills in. The note beside
 the field shows what Return will do: edit the match or create a note.
 Up and Down move through the list, and Escape starts over.
+If the open page has matches and all are off-screen, Commonplace
+shows the first one. Use F3 and Shift+F3 to jump to the next or
+previous match. The page keeps its saved caret and scroll position
+when you open it without a search.
 
 The count and sort order sit above the list. Dates start with the
 newest and titles with A. Ctrl+? lists the keyboard shortcuts.
@@ -153,8 +157,11 @@ newest and titles with A. Ctrl+? lists the keyboard shortcuts.
 
 Press Return on a search result to edit it. Return on an unmatched
 title creates a note. Ctrl+L returns to search. Edits save after a
-short pause. If a file changed on disk, the editor keeps the draft
-and offers to save it as a copy.
+short pause. If a file changed on disk, the editor keeps the draft.
+Choose **Review draft** to see the disk file and your draft side
+by side. **Refresh disk** reads the latest version and reports a
+missing or unreadable file. **Save draft as a copy** remains available
+after closing the review.
 
 Use Ctrl+Z and Ctrl+Shift+Z for undo and redo. Undo history belongs to
 each note during the session. Use Ctrl+Alt+T or click the checkbox to

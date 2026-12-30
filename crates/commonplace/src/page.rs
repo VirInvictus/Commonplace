@@ -379,22 +379,55 @@ impl Page {
             .collect()
     }
 
-    /// Mark what a search found, or clear the marks with no needles.
-    pub fn mark_found(&self, buffer: &sourceview5::Buffer, needles: &[String]) {
+    /// Mark the search hits and return their offsets in GTK characters.
+    pub fn mark_found(&self, buffer: &sourceview5::Buffer, needles: &[String]) -> Vec<Range<i32>> {
         buffer.remove_tag(&self.found, &buffer.start_iter(), &buffer.end_iter());
-        let text = crate::editor::buffer_text(buffer);
-        if needles.is_empty() || !crate::markdown::within_limit(&text) {
-            return;
+        if needles.is_empty() || buffer.char_count() as usize > crate::markdown::NOTE_LIMIT {
+            return Vec::new();
         }
-        let chars = CharIndex::new(&text);
-        for range in find_needles(&text, needles) {
+        let hits = match_offsets(&crate::editor::buffer_text(buffer), needles);
+        for range in &hits {
             buffer.apply_tag(
                 &self.found,
-                &buffer.iter_at_offset(chars.at(range.start)),
-                &buffer.iter_at_offset(chars.at(range.end)),
+                &buffer.iter_at_offset(range.start),
+                &buffer.iter_at_offset(range.end),
             );
         }
+        hits
     }
+}
+
+pub(crate) fn match_offsets(text: &str, needles: &[String]) -> Vec<Range<i32>> {
+    if needles.is_empty() || !crate::markdown::within_limit(text) {
+        return Vec::new();
+    }
+    let ranges = find_needles(text, needles);
+    if ranges.is_empty() {
+        return Vec::new();
+    }
+    let chars = CharIndex::new(text);
+    ranges
+        .into_iter()
+        .filter_map(|range| {
+            let start = chars.at(range.start);
+            let end = chars.at(range.end);
+            (start < end).then_some(start..end)
+        })
+        .collect()
+}
+
+pub(crate) fn step_match(hits: &[Range<i32>], caret: i32, backwards: bool) -> Option<i32> {
+    let hit = if backwards {
+        hits.iter()
+            .rev()
+            .find(|hit| hit.end <= caret)
+            .or_else(|| hits.last())
+    } else {
+        hits.iter()
+            .find(|hit| hit.start > caret)
+            .or_else(|| hits.first())
+    };
+    hit.map(|hit| hit.start)
 }
 
 fn heading_scale(style: Style) -> f64 {
@@ -489,6 +522,29 @@ mod tests {
         assert_eq!(changed(&old, 40, &old, 40, (11, 27)), Some(11..13));
         // The whole note was replaced by nothing.
         assert_eq!(changed(&old, 40, &[], 0, (0, 0)), None);
+    }
+
+    #[test]
+    fn match_navigation_wraps_with_unicode_character_offsets() {
+        let needles = ["cafe".to_owned(), "世".to_owned()];
+        let hits = match_offsets("☕ Café 한 世 Café", &needles);
+        assert_eq!(hits, [2..6, 9..10, 11..15]);
+        for (caret, backwards, expected) in [
+            (0, false, 2),
+            (2, false, 9),
+            (5, false, 9),
+            (11, false, 2),
+            (2, true, 11),
+            (3, true, 11),
+            (6, true, 2),
+            (11, true, 9),
+            (15, true, 11),
+        ] {
+            assert_eq!(step_match(&hits, caret, backwards), Some(expected));
+        }
+        assert_eq!(step_match(&[], 0, false), None);
+        assert!(match_offsets("Café", &[]).is_empty());
+        assert!(match_offsets(&"é".repeat(crate::markdown::NOTE_LIMIT + 1), &needles).is_empty());
     }
 
     #[test]

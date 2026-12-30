@@ -190,9 +190,12 @@ against the editor's own snapshot, swaps the files in one step
 someone wrote in between, their file goes back and the save is
 refused. A filesystem without the swap gets the check alone. A save
 keeps the file's permissions and writes through a symlink. A
-conflicting file or deletion
-keeps the draft available to save as a copy. Watcher echoes retain
-undo history. A clean open buffer may reload external edits once
+conflicting file or deletion keeps the draft available to save as
+a copy. **Review draft** shows a read-only comparison of the draft
+with a fresh disk read. It shows up to 300 KiB of each version and
+reports missing or unreadable files. **Refresh disk** reads the file
+again. Opening, refreshing, and closing the review leave the file
+and draft intact. Watcher echoes retain undo history. A clean open buffer may reload external edits once
 input-method composition ends. The external editor receives the note
 file directly, and the normal watcher reads its changes. The editor remembers
 the caret and scroll position for each note.
@@ -226,9 +229,15 @@ and the preview.
   4.5:1 with the paper in both Kanagawa schemes and in any imported
   theme, and the page follows
   the desktop's scheme while it runs.
-- A search marks its words in the excerpts and on the page. The page
-  marks clear when the page takes focus. Tag words, excluded words,
-  and single letters are not marked.
+- With Mark found enabled, a search highlights its words in the excerpts
+  and on the page, including while the editor has focus. Tag words,
+  excluded words, and single ASCII letters are skipped. Page highlights
+  and match navigation pause past 300 × 1024 characters.
+- When a search opens a note, a visible match keeps the viewport where
+  it is. If all matches are off-screen, the page scrolls to the first
+  one without moving the caret or replacing the saved scroll position.
+  F3 and Shift+F3 move the caret to the next and previous match, with
+  wraparound. An empty search restores the saved caret and scroll position.
 
 ### Commands on notes
 
