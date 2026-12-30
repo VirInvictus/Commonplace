@@ -2,6 +2,22 @@
 
 Newest first.
 
+## v0.14.6 (2026-12-29): Honor CLI options and document the shipped contract
+
+- Export respects `--sort` and `--reverse` even without a search query.
+  The chosen order determines how files with the same title are named.
+- Single-note CLI commands keep scan warnings on stderr in plain and JSON
+  modes. Export errors name the failing directory, and `scheme find`
+  reports a missing query as a usage error.
+- CLI runs resolve the configured notes folder against their supplied home
+  directory. New checks cover option diagnostics and ensure a failed
+  rename rolls back only the destination it created.
+- The spec covers every CLI JSON payload and the app's launch-restore keys.
+  It records the Linux desktop's 350 ms autosave and the coalescer retained
+  for the Windows port. The roadmap summarizes shipped phases, and the
+  README credits the bundled preview libraries.
+- CI and release builds explicitly install Fontconfig development files.
+
 ## v0.14.5 (2026-12-29): Keep input methods and list edits working
 
 - Let GTK handle keys while an input method is composing, including

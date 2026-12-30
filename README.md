@@ -190,7 +190,7 @@ the selection, and a right-click on a note lists them.
 F9 shows the shelf, with bookmarks, saved searches, and all tags.
 Ctrl+Shift+D bookmarks the open note with the search that found it, and
 Ctrl+1 to 9 opens a bookmark. A search saved from the shelf runs with
-Ctrl+Shift and its number, or with `commonplace-cli search --saved`.
+Ctrl+Shift and its number, or with `commonplace-cli search --saved N`.
 Click a tag to list its notes, or Ctrl+click to add it to the search.
 A note created from a tag search gets that tag.
 
@@ -389,6 +389,10 @@ The [Commonplace entry](https://virinvictus.github.io/codex/commonplace/) in the
 
 The bundled Source Serif 4 is Adobe's, under the
 [SIL Open Font License](crates/commonplace/assets/fonts/SourceSerif4-LICENSE.md).
+The offline preview bundles [KaTeX](crates/commonplace/assets/preview/LICENSE-KaTeX)
+and [Mermaid](crates/commonplace/assets/preview/LICENSE-Mermaid) under the MIT
+license, and [highlight.js](crates/commonplace/assets/preview/LICENSE-highlight)
+under the BSD 3-Clause license.
 
 GPL-3.0. See `LICENSE`. The choice is forced by the upstream trees the
 port consults: `scrod/nv` master is GPLv3 (relicensed 2011), and the

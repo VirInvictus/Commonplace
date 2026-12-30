@@ -65,19 +65,32 @@ impl VerbOutput {
 }
 
 /// The human output for these verbs is already the text payload.
-fn text_success(invocation: &Invocation, key: &'static str, text: String) -> VerbOutput {
+fn text_success(
+    invocation: &Invocation,
+    key: &'static str,
+    text: String,
+    warnings: Vec<String>,
+) -> VerbOutput {
     if invocation.flags.json {
         VerbOutput::json_success(
             invocation.verb.name(),
             vec![(key, Json::Str(text))],
-            Vec::new(),
+            warnings,
         )
     } else {
-        VerbOutput::ok(text)
+        VerbOutput {
+            stderr: warnings,
+            ..VerbOutput::ok(text)
+        }
     }
 }
 
-fn path_success(invocation: &Invocation, path: &Path, scheme_action: Option<&str>) -> VerbOutput {
+fn path_success(
+    invocation: &Invocation,
+    path: &Path,
+    scheme_action: Option<&str>,
+    warnings: Vec<String>,
+) -> VerbOutput {
     let path = path.display().to_string();
     if invocation.flags.json {
         let mut payload = Vec::new();
@@ -85,11 +98,17 @@ fn path_success(invocation: &Invocation, path: &Path, scheme_action: Option<&str
             payload.push(("action", Json::Str(action.to_owned())));
         }
         payload.push(("path", Json::Str(path)));
-        VerbOutput::json_success(invocation.verb.name(), payload, Vec::new())
-    } else if invocation.verb == Verb::Append {
-        VerbOutput::ok(String::new())
+        VerbOutput::json_success(invocation.verb.name(), payload, warnings)
     } else {
-        VerbOutput::ok(path + "\n")
+        let text = if invocation.verb == Verb::Append {
+            String::new()
+        } else {
+            path + "\n"
+        };
+        VerbOutput {
+            stderr: warnings,
+            ..VerbOutput::ok(text)
+        }
     }
 }
 
@@ -106,9 +125,7 @@ impl Env {
     /// XDG config path; `HOME` backs `~` expansion.
     pub fn from_process() -> Env {
         let config_path = commonplace_core::config::Config::xdg_path();
-        let home = std::env::var("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from("/"));
+        let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
         Env { config_path, home }
     }
 }
@@ -156,7 +173,7 @@ fn notes_folder(env: &Env, invocation: &Invocation) -> Result<(Config, PathBuf),
         Config::load(&env.config_path).map_err(|e| VerbOutput::trouble(vec![format!("{e}")]))?;
     let folder = match &invocation.flags.dir {
         Some(dir) => expand_tilde(dir, &env.home),
-        None => config.notes_dir(),
+        None => config.notes_dir_from(&env.home),
     };
     if !folder.is_dir() {
         return Err(VerbOutput::trouble(vec![format!(
@@ -183,6 +200,11 @@ fn context(env: &Env, invocation: &Invocation) -> Result<Context, VerbOutput> {
 }
 
 fn expand_tilde(path: &str, home: &Path) -> PathBuf {
+    let home = if home.as_os_str().is_empty() {
+        Path::new("/")
+    } else {
+        home
+    };
     if path == "~" {
         return home.to_path_buf();
     }
@@ -353,6 +375,7 @@ fn open(env: &Env, invocation: &Invocation) -> VerbOutput {
             invocation,
             &ctx.store.notes()[index].path,
             (invocation.verb == Verb::Scheme).then_some("find"),
+            ctx.warnings,
         ),
         None => VerbOutput::trouble(vec![format!("no note matches `{query}`")]),
     }
@@ -387,6 +410,7 @@ fn new(env: &Env, invocation: &Invocation) -> VerbOutput {
             invocation,
             &note.path,
             (invocation.verb == Verb::Scheme).then_some("make"),
+            ctx.warnings,
         ),
         Err(e) => match e {
             commonplace_core::store::WriteError::EmptyTitle => VerbOutput {
@@ -438,7 +462,10 @@ fn append(env: &Env, invocation: &Invocation) -> VerbOutput {
             body.push('\n');
         }
         match store.save_note_if_unchanged(&seen, &body) {
-            Ok(_) => return path_success(invocation, &seen.path, None),
+            Ok(_) => {
+                let warnings = warnings.iter().map(|w| format!("warning: {w}")).collect();
+                return path_success(invocation, &seen.path, None, warnings);
+            }
             Err(_) if tries < APPEND_TRIES => {
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(u64::from(tries % 7)));
@@ -472,7 +499,8 @@ fn export(env: &Env, invocation: &Invocation) -> VerbOutput {
         None => PathBuf::from("commonplace-export"),
     };
     let query = invocation.positionals.join(" ");
-    let result = if query.is_empty() {
+    let result = if query.is_empty() && invocation.flags.sort.is_none() && !invocation.flags.reverse
+    {
         export_store_to_dir(&ctx.store, &out_dir, format, &ComrakRenderer)
     } else {
         let view = match filter_view(invocation, &ctx) {
@@ -510,7 +538,7 @@ fn export(env: &Env, invocation: &Invocation) -> VerbOutput {
                 }
             }
         }
-        Err(e) => VerbOutput::trouble(vec![format!("export failed: {e:?}")]),
+        Err(e) => VerbOutput::trouble(vec![format!("export failed: {e}")]),
     }
 }
 
@@ -561,7 +589,7 @@ fn cat(env: &Env, invocation: &Invocation) -> VerbOutput {
     match resolved(&ctx.store, &query) {
         Some(index) => {
             let body = ctx.store.notes()[index].body.as_str().to_owned();
-            text_success(invocation, "body", body)
+            text_success(invocation, "body", body, ctx.warnings)
         }
         None => VerbOutput::trouble(vec![format!("no note matches `{query}`")]),
     }
@@ -582,6 +610,7 @@ fn render(env: &Env, invocation: &Invocation) -> VerbOutput {
         invocation,
         "html",
         ComrakRenderer.render_markdown(&expanded),
+        ctx.warnings,
     )
 }
 
@@ -659,6 +688,7 @@ fn config(env: &Env, invocation: &Invocation) -> VerbOutput {
         invocation,
         "config",
         commonplace_core::config::write_config(&config),
+        Vec::new(),
     )
 }
 
@@ -745,6 +775,14 @@ fn scheme(env: &Env, invocation: &Invocation) -> VerbOutput {
     match action {
         "find" => {
             let terms = invocation.positionals[1..].join(" ");
+            if terms.trim().is_empty() {
+                return VerbOutput {
+                    exit: Exit::Usage,
+                    stdout: String::new(),
+                    stderr: vec!["scheme find: a query is required".to_owned()],
+                    json: None,
+                };
+            }
             let mut inv = invocation.clone();
             inv.positionals = vec![terms];
             open(env, &inv)

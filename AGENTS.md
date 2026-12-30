@@ -10,17 +10,12 @@ NV by Zachary Schneirov, Brett Terpstra's nvALT fork, and the closed-source
 nvUltra successor. One search field drives find-and-create over a folder of
 plain-text notes. Rust, three-crate workspace, GPL-3.0.
 
-Status: the engine, the CLI, and the app shell are complete (roadmap
-Phases 1-23, tested and benchmarked; v0.4.0 shipped the render
-boundary and export core, v0.5.0 the CLI arc and M1, v0.6.0 the app
-shell and the search-field state machine). v0.7.0 ships the editor
-arc (Phases 12-14), v0.8.0 ships preview and collections
-(Phases 15-16), v0.9.0 the typeset page (Phase 16A), v0.10.0
-tags, bookmarks, and row editing (Phase 17), v0.11.0 links,
-page import, themes, and preferences (Phases 18-19), and v0.12.0
-importers and the sync-safety proof (Phases 20-21), and v0.13.0
-packaging (Phases 22-23). Phase 24, the 1.0 audit, is what is left. The contract lives in `spec.md`; the phase plan in `roadmap.md`. Read
-both before any code change.
+Status: the engine, CLI, desktop, importers, and packaging have shipped
+(roadmap Phases 0–23). The v0.14 releases cover CLI help and completion,
+note and settings safety, import and preview limits, Trash recovery,
+and editor and CLI fixes. Phase 24 covers the 1.0 audit. Read the
+contract in `spec.md` and the phase plan in `roadmap.md` before any
+code change.
 
 ## Layout
 
@@ -44,8 +39,8 @@ both before any code change.
   for them, `discard.rs` the Trash. The
   bundled Source Serif 4 is under `assets/fonts/` with its OFL text;
   the WOFF2 copies for the preview are the same files recompressed.
-- `crates/commonplace-cli/`: the scriptable half. Arg parsing is stdlib
-  until a CLI-phase decision says otherwise.
+- `crates/commonplace-cli/`: the scriptable half. Arg parsing uses the
+  standard library, as specified in spec §6.
 - `research/`: committed research notes (source maps, parity surveys,
   ecosystem briefs) that the roadmap phases cite.
 - `research/raw/`: gitignored page snapshots. Reference only; never
@@ -95,9 +90,11 @@ Every roadmap phase runs the same loop, in this order:
 ## Commands
 
 - Build: `cargo build`
-- Test: `cargo test` (core store, write, query, and search suites;
-  CLI golden and subprocess tests; GTK app field, watcher, and Trash tests;
-  two ignored core benchmarks; CI runs the 10k-note one in release)
+- Test: `cargo test`. Core covers store, write, query, search, and the
+  `render_golden` and `export_golden` suites. The CLI has golden and
+  subprocess tests. The desktop covers field, watcher, and Trash
+  behavior, plus `convergence`, `large`, and `packaging` integration
+  tests. CI runs the ignored 10k-note benchmark in release mode.
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings`
 - Format: `cargo fmt --all`
 - CI: `.github/workflows/ci.yml`, shape from Docket's hardened

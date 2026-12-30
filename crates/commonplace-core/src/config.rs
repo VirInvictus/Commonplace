@@ -231,22 +231,11 @@ impl Config {
     /// else the XDG default `~/.config/commonplace/config.toml`
     /// (`$XDG_CONFIG_HOME` respected). The CLI and the app share it.
     pub fn xdg_path() -> PathBuf {
-        if let Ok(override_path) = std::env::var("COMMONPLACE_CONFIG")
-            && !override_path.is_empty()
-        {
-            return PathBuf::from(override_path);
-        }
-        if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
-            && !xdg.is_empty()
-        {
-            return Path::new(&xdg).join("commonplace/config.toml");
-        }
-        match std::env::var("HOME") {
-            Ok(home) if !home.is_empty() => {
-                Path::new(&home).join(".config/commonplace/config.toml")
-            }
-            _ => PathBuf::from(".config/commonplace/config.toml"),
-        }
+        config_path(
+            std::env::var("COMMONPLACE_CONFIG").ok().as_deref(),
+            std::env::var("XDG_CONFIG_HOME").ok().as_deref(),
+            std::env::var("HOME").ok().as_deref(),
+        )
     }
 
     /// Load the config file; a missing file is not an error (spec §6:
@@ -308,7 +297,23 @@ impl Config {
     /// default, with a leading `~` expanded against `$HOME` (an unset
     /// `$HOME` leaves the literal path, documented in spec §6).
     pub fn notes_dir(&self) -> PathBuf {
-        expand_tilde(self.notes_dir.as_deref().unwrap_or(DEFAULT_NOTES_DIR))
+        let home = std::env::var("HOME").unwrap_or_default();
+        self.notes_dir_from(Path::new(&home))
+    }
+
+    /// Resolve the configured notes folder against a supplied home directory.
+    /// An empty home directory leaves a leading tilde literal.
+    pub fn notes_dir_from(&self, home: &Path) -> PathBuf {
+        let path = self.notes_dir.as_deref().unwrap_or(DEFAULT_NOTES_DIR);
+        if !home.as_os_str().is_empty() {
+            if path == "~" {
+                return home.to_path_buf();
+            }
+            if let Some(rest) = path.strip_prefix("~/") {
+                return home.join(rest);
+            }
+        }
+        PathBuf::from(path)
     }
 
     /// The saved query in one hotkey slot, if set.
@@ -347,28 +352,66 @@ fn merge_pairs(ours: &Pairs, base: &Pairs, now: &mut Pairs) {
     }
 }
 
-fn expand_tilde(path: &str) -> PathBuf {
-    if path == "~" {
-        return home_or(Path::new(path));
+fn config_path(override_path: Option<&str>, xdg: Option<&str>, home: Option<&str>) -> PathBuf {
+    if let Some(path) = override_path.filter(|value| !value.is_empty()) {
+        return PathBuf::from(path);
     }
-    if let Some(rest) = path.strip_prefix("~/")
-        && let Some(home) = std::env::var("HOME").ok().filter(|home| !home.is_empty())
-    {
-        return Path::new(&home).join(rest);
+    if let Some(path) = xdg.filter(|value| !value.is_empty()) {
+        return Path::new(path).join("commonplace/config.toml");
     }
-    PathBuf::from(path)
-}
-
-fn home_or(fallback: &Path) -> PathBuf {
-    match std::env::var("HOME") {
-        Ok(home) if !home.is_empty() => PathBuf::from(home),
-        _ => fallback.to_path_buf(),
-    }
+    Path::new(home.unwrap_or_default()).join(".config/commonplace/config.toml")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_path_prefers_the_first_nonempty_environment_value() {
+        let custom = Some("/scratch/custom.toml");
+        let xdg = Some("/scratch/xdg");
+        let home = Some("/scratch/home");
+        for (override_path, xdg, home, expected) in [
+            (custom, xdg, home, "/scratch/custom.toml"),
+            (Some(""), xdg, home, "/scratch/xdg/commonplace/config.toml"),
+            (
+                None,
+                Some(""),
+                home,
+                "/scratch/home/.config/commonplace/config.toml",
+            ),
+            (None, None, None, ".config/commonplace/config.toml"),
+            (
+                Some(""),
+                Some(""),
+                Some(""),
+                ".config/commonplace/config.toml",
+            ),
+        ] {
+            assert_eq!(config_path(override_path, xdg, home), Path::new(expected));
+        }
+    }
+
+    #[test]
+    fn notes_dir_expands_tilde_only_when_a_home_is_available() {
+        let home = Path::new("/scratch/home");
+        for (value, expected) in [
+            (None, "/scratch/home/Documents/Notes"),
+            (Some("~"), "/scratch/home"),
+            (Some("~/Writing"), "/scratch/home/Writing"),
+            (Some("~elsewhere"), "~elsewhere"),
+        ] {
+            let config = Config {
+                notes_dir: value.map(str::to_owned),
+                ..Config::default()
+            };
+            assert_eq!(config.notes_dir_from(home), Path::new(expected));
+            assert_eq!(
+                config.notes_dir_from(Path::new("")),
+                Path::new(value.unwrap_or(DEFAULT_NOTES_DIR))
+            );
+        }
+    }
 
     #[test]
     fn parses_the_pinned_shape() {
@@ -469,11 +512,6 @@ mod tests {
     fn missing_file_is_defaults_not_an_error() {
         let config = Config::load(Path::new("/nonexistent/commonplace/config.toml")).unwrap();
         assert_eq!(config, Config::default());
-        assert_eq!(
-            config.notes_dir(),
-            expand_tilde(DEFAULT_NOTES_DIR),
-            "the default notes dir applies"
-        );
     }
 
     #[test]

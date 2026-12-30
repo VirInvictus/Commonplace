@@ -93,7 +93,7 @@ pub struct SearchCaches {
 ### Phase 1 outcome (2026-11-17): what the code decided
 
 The sketches above are superseded where Phase 1's shipped code differs
-(`crates/commonplace-core/src/{note,store}.rs`):
+(`crates/commonplace-core/src/note.rs` and `crates/commonplace-core/src/store/mod.rs`):
 
 - **Landed**: `Note { path, title: NoteTitle, body: NoteBody, mtime }`.
   Title and body are newtypes, per the crosswalk's intrinsic-behavior

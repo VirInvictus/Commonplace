@@ -800,9 +800,19 @@ fn write_renamed_note(original: &Note, renamed: &Note) -> Result<(), WriteError>
     // the old file until publication succeeds and it is rechecked.
     let staged_entry = staged.path.symlink_metadata().map_err(destination_error)?;
     publish_new_note(&staged.path, &renamed.path).map_err(destination_error)?;
+    finish_rename(original, renamed, &source_entry, &staged_entry).map_err(source_error)
+}
+
+/// Remove the source after publication, or roll back our published destination.
+fn finish_rename(
+    original: &Note,
+    renamed: &Note,
+    source_entry: &fs::Metadata,
+    staged_entry: &fs::Metadata,
+) -> io::Result<()> {
     let remove_source = || {
         check_note_snapshot(original)?;
-        if !same_file(&source_entry, &original.path.symlink_metadata()?) {
+        if !same_file(source_entry, &original.path.symlink_metadata()?) {
             return Err(io::Error::other("rename source was replaced"));
         }
         fs::remove_file(&original.path)
@@ -811,12 +821,12 @@ fn write_renamed_note(original: &Note, renamed: &Note) -> Result<(), WriteError>
         if renamed
             .path
             .symlink_metadata()
-            .is_ok_and(|entry| same_file(&staged_entry, &entry))
-            && fs::read(&renamed.path).is_ok_and(|bytes| bytes == body)
+            .is_ok_and(|entry| same_file(staged_entry, &entry))
+            && fs::read(&renamed.path).is_ok_and(|bytes| bytes == renamed.body.as_str().as_bytes())
         {
             let _ = fs::remove_file(&renamed.path);
         }
-        return Err(source_error(source));
+        return Err(source);
     }
     Ok(())
 }
@@ -1151,9 +1161,10 @@ impl Store {
 /// cadence timer ("next user change always invalidates queued write
 /// from performSelector, but not queued write from timer", the
 /// source comment at m:1086), so typing coalesces yet every change
-/// reaches disk within 15 s of the first unsaved one. Pure state over
-/// injected `Instant`s: headless to test, the app drives it with
-/// `Instant::now()`.
+/// is due to flush within 15 s of the first unsaved one. The Windows port
+/// plans to use this scheduler over injected `Instant`s. The Linux desktop
+/// uses a 350 ms GLib debounce and flushes on note switch, close, and external
+/// editor launch. The CLI writes synchronously.
 #[derive(Debug, Default, Clone)]
 pub struct WriteCoalescer {
     edit_deadline: Option<std::time::Instant>,
@@ -1590,6 +1601,48 @@ mod tests {
         );
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
         cleanup(&dir);
+    }
+
+    #[test]
+    fn rename_rolls_back_only_its_own_destination_when_the_source_changes() {
+        for (changed_source, replaced_destination) in [(true, false), (false, false), (true, true)]
+        {
+            let dir = scratch("rename-rollback");
+            let mut store = crate::store::load_folder(&dir).unwrap().store;
+            let source = store.create_note("Original", "source text").unwrap();
+            let mut planned = source.clone();
+            planned.path = dir.join("Destination.md");
+            update_note_body(&mut planned, "Destination\nsource text");
+
+            let source_entry = source.path.symlink_metadata().unwrap();
+            let staged = StagedNote::new(&dir, planned.body.as_str().as_bytes()).unwrap();
+            let staged_entry = staged.path.symlink_metadata().unwrap();
+            publish_new_note(&staged.path, &planned.path).unwrap();
+
+            if changed_source {
+                fs::write(&source.path, "Original\nexternal change").unwrap();
+            } else {
+                fs::remove_file(&source.path).unwrap();
+            }
+            if replaced_destination {
+                let other = StagedNote::new(&dir, planned.body.as_str().as_bytes()).unwrap();
+                fs::rename(&other.path, &planned.path).unwrap();
+            }
+
+            let error = finish_rename(&source, &planned, &source_entry, &staged_entry).unwrap_err();
+            if changed_source {
+                assert_eq!(error.to_string(), "note changed since it was loaded");
+                assert_eq!(
+                    fs::read_to_string(&source.path).unwrap(),
+                    "Original\nexternal change"
+                );
+            } else {
+                assert_eq!(error.kind(), io::ErrorKind::NotFound);
+                assert!(!source.path.exists());
+            }
+            assert_eq!(planned.path.exists(), replaced_destination);
+            cleanup(&dir);
+        }
     }
 
     #[test]

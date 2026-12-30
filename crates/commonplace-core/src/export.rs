@@ -42,6 +42,21 @@ pub enum ExportError {
     Write(String),
 }
 
+impl std::fmt::Display for ExportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OutDirCreate(error, path) => {
+                write!(
+                    f,
+                    "cannot create output directory {}: {error}",
+                    path.display()
+                )
+            }
+            Self::Write(reason) => f.write_str(reason),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct ExportOutcome {
     pub written: Vec<PathBuf>,

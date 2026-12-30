@@ -62,11 +62,8 @@ ode to the bloggers and their commonplace books.
 
 - Cloud sync engines (Simplenote two-way sync is out of scope per the
   2026-11-17 scoping decision; importers are allowed).
-- RTF as an authoring format. NV supported RTF notes; Commonplace is a
-  plain-text/Markdown app. Reading notes from an existing RTF folder is
-  a migration concern, not a runtime format (conversion is one-way via
-  a textutil-equivalent pass if it happens at all; decision logged at
-  the storage phase).
+- RTF as an authoring format. Commonplace uses plain text and Markdown.
+  Convert existing RTF notes to plain text before importing them.
 - A plugin system. nvALT's customization surface (templates, CSS) is
   ported as configuration, not as a plugin API.
 - Library encryption, at 1.0. NV shipped transparent library
@@ -171,7 +168,7 @@ number from `roadmap.md`.
 | 59 | Query grammar superset: parens > NOT > AND > OR, implicit AND, uppercase keyword operators, NV separators preserved | NV, ALT, ULTRA | 2 | ULTRA adds booleans with keyword and symbol forms (`AND`, `&&`, `&`; `OR`, `||`, `|`; `NOT`, `!`), parentheses, and quoted exact ordered phrases; without an operator, implicit AND (ultra search-syntax, all examples uppercase). Resolutions Commonplace pins where the grammars overlap: (1) operators are the uppercase keywords and the symbols only, so lowercase `and`/`or`/`not` stay ordinary terms (NV lowercased the whole query before tokenizing, map §2, so NV queries never contained uppercase operators); (2) `:` keeps NV's token-separator role over `space : tab CR LF` (`NotationController.m:1396`) except in the leading `tag:` operator, so `#unix:admin` is `#unix` AND `admin` (the split nvALT's highlighter documents, `TagSearch.m:90-91`); (3) any `"` switches the whole query to phrase mode per NV's re-tokenization (`TagSearch.m:14-19`, `NotationController.m:1396`), where quoted segments are exact ordered needles and an unterminated quote extends to the end, and tokens are trimmed of surrounding whitespace, where upstream's filter path kept raw strsep tokens including stray spaces (the trim matches the parse side so one needle set governs both); (4) the empty query filters nothing (invariant 2); (5) grammar failures (unclosed paren, unbalanced close, operator missing an operand) are error values, never app errors |
 | 60 | dateCreated from the file's birth time where the filesystem provides it, else the modified time; sort keys and tiebreaks | CP | 3 | upstream reads the HFS createDate at load (`NoteObject.m:1517-1525`); Linux exposes statx btime through `Metadata::created()`, which some filesystems do not provide, so Commonplace falls back to the mtime rather than failing the load. Recorded here with the sort machinery: the title comparator works on the folded key (byte order, locale-free, consistent with row 58) where upstream used case-insensitive `CFStringCompare`, and its UUID-bytes final tiebreak (`NoteObject.m:208-210`) becomes a path tiebreak, since a files-first engine has no per-note UUIDs. The labels column joins at Phase 5; the incremental filter's prefix-resume path applies to plain AND-chains (the NV grammar upstream's resume was built for), while operator and group queries re-filter naively from all notes, where upstream has no resume semantics to preserve |
 | 61 | Syncthing conflict files are ordinary notes | CP | 4 | `*.sync-conflict-*` files pass scan admission like any note (their extensions are ordinary), never hidden and never merged; the list marks one as a conflict, and a link never means the copy while its note exists (v0.12.0); a create whose derived filename collides with one resolves through the row-4 collision suffix, per the 2026-11-17 scoping decision |
-| 62 | Write coalescing: two independent handles | ALT | 4 | the upstream asymmetry ported exactly (`NotationController.m:1082-1100`): an edit cancel-and-rearms a 2.7 s write debounce but never the 15 s cadence timer ("next user change always invalidates queued write from performSelector, but not queued write from timer"), so edits coalesce yet every change reaches disk within 15 s; a completed flush clears both handles |
+| 62 | Write coalescing: two independent handles | ALT | 4 | Public `WriteCoalescer` and `CoalesceFire` are retained for the Windows port. An edit rearms the 2.7 s debounce and leaves the 15 s cadence running (`NotationController.m:1082-1100`). A flush clears both handles. The Linux desktop uses the 350 ms policy in Editor writes. The CLI writes synchronously. |
 | 63 | External-change reconciliation keys on path + re-stat | ALT | 4 | the Phase 4 reconcile rescans with row-1 admission and diffs by path: new paths add, missing paths remove, `(mtime, size)`-changed paths re-read (upstream's `synchronizeNotesFromDirectory` change triple at `NotationDirectoryManager.m:358-360`; rename detection by CNID/content is upstream identity bookkeeping a path-keyed store does not need: `statx` btime survives external renames anyway). Link rewriting happens only on engine-issued renames; upstream never rewrote links on any path (contract §3B: the hook is an empty stub) |
 | 64 | The tag store: MMD metadata blocks primary, inline `#tags` counted, derived indexes, no Finder tags | ULTRA, CP | 5 | nvUltra's metadata tagging (row 23) plus inline `#tags` as a [CP] superset; both indexes are derived and rebuildable from bodies alone. No Finder-tag parity: the recorded divergence (map §7 note 5, no desktop-standard tag store on Linux). The `tags:` value is nvUltra's comma-separated convention (formats §1.3); the inline-tag grammar is pinned by Commonplace (nvUltra's exact inline rule is undocumented): a `#` at a word boundary followed by letters/digits/hyphens/underscores, holding at least one letter, and outside code, URLs, and link targets. The metadata value may also be a YAML list, `[a, b]` or one `- a` per line (v0.10.0), where a quoted value may hold a comma and stays one tag (v0.13.1) |
 | 65 | Wiki-link extraction ports contract §3B's scanner; rename rewrites uniquely resolved links | ALT, CP | 5 | extraction: bracket-pair scan whose interior may not start or end with the guard set (`[`, `]`, whitespace, control/illegal chars, `AttributedPlainText.m:240-246`), a newline kills the block (the scan resumes after the newline, m:272-276), and the ObjC unbalanced-inner-bracket heuristic excludes code-like blocks (m:291-304); upstream stored links as `nvalt://find/` searches, and its rename hook `updateLinksToNote:` is an empty stub (NC:833-835): Commonplace's rename rewriting is the recorded [CP] improvement (row 25). Exact candidates are distinct note paths with a matching folded display title or filename stem. Backlinks distinguish unique targets from ambiguous candidates. Rename checks both the old target and the replacement against the current collection, keeps ambiguous and missing links literal, refuses a stale source, skips changed referrers, and publishes to an unoccupied destination. The newline trap uses the Unicode newline set upstream's trap covered (`\n`, `\r`, U+0085, U+2028/2029), not just `\n`. `{{transclusion}}` is recognized with cycles rejected (an unresolvable target ends its branch, never the walk); expansion is Phase 6/15 |
@@ -182,7 +179,7 @@ number from `roadmap.md`.
 | 70 | Text export is round-trip byte-stable; HTML export is well-formed | CP | 7 | the fixed point: exporting a re-imported export reproduces byte-identical files (`load_folder` over the export dir, export again, compare), and the first export writes the in-memory body verbatim (the load path strips a leading BOM, row 54, so the exported bytes are the stored body's). HTML well-formedness is asserted by a dependency-free tag-balance check over the emitted documents in both the core (stub renderer) and frontend (comrak) test suites |
 | 71 | The app shell: two-pane vertical layout, GtkListView list, sort picker, empty state | NV, ALT, CP | 10 | the NV layout (search field above the results list, editor right, map §1.2) on the house list shape (row 17's Phase 10 DECISION, house §Q3): `GtkListView` + `MultiSelection` (v0.10.0; `SingleSelection` before) over a `gio::ListStore` of `glib::wrapper!` domain GObjects, rows via `SignalListItemFactory` with the bind-time recycling discipline (stale classes wiped, notify handlers disconnected in unbind); the preview body is hard-capped at 400 chars before Pango (Viaduct's load-bearing row rule); the sort menu carries Title/Date Modified/Date Created, each starting in its reading order (dates newest first, titles A to Z), with no labels column, since tags have the shelf and the tag line; since v0.9.0 the field spans the top of the window, the count and sort head the list, and every other command is a window action behind the menu; an empty state pages the list when the folder (not a query) has no notes [CP shape] |
 | 72 | File watching: notify 8.x + debouncer-full in the app crate; the reconcile pass stays the truth | ALT, CP | 10 | DECISION (crates §2, confirmed 2026-11-20): `notify` 8.2.2 + `notify-debouncer-full` 0.7, app-crate-only (the engine keeps zero dependencies); atomic saves arrive as Create+Rename pairs which the debouncer merges, and v8's single pending From can mispair interleaved rename batches, so every debounce tick re-runs the Phase 4 reconcile (row 63: path + re-stat keying) and the events only decide WHEN to reconcile, never WHAT changed; upstream's FSEvents stream maps here (map §1.1, translation layer 4) |
-| 73 | The search-field state machine: contract §1J ported as a headless, action-driven model | NV, ALT | 11 | the DualField/AppController behaviors 1:1 (map §3, contract §1J): per-keystroke refilter with the completion remainder inserted and selected (AC:1725-1741: typing a title prefix selects the match and the field shows the full title with the typed part + selected remainder), Return edits the selected note or creates one titled with the field text (AC:2121-2171), typing in an empty body creates (AC:2054-2057), Escape clears field + selection, refilters, refocuses the field (AC:1428-1453), Up/Down forward to the list with the field's text kept selected (AC:1465-1481), Cmd-Up/Down first/last row (AC:1501-1508), Tab eaten when empty, re-completes on unmatched-with-candidate, else focuses the body (AC:1483-1500), Ctrl-U deletes to line start (AC:1538-1548), the deselect (Esc, Cmd-D XIB 507) restores the typed search, the field keeps typed text when the selection changes (delta §1 3.0.39) and drops an ending completed for another note, the snapback stack pushes on find routes (AI:177-179), and the search in effect is always the typed text, never the completed title, and deleting never completes again; a query that does not parse yet keeps the last rows but selects only a title the text still begins; launch restores the last search and last note, with or without a search, from config keys `last_query`/`last_note` [CP; scroll restore is Phase 12's] (AC:2174-2190). The model is GTK-free and returns actions the shell applies (the Quire evaluator pattern), so the whole table tests headless; the empty query deselects and clears (invariant 2); typing while the list is focused forwards to the field (NTV:976-984, crosswalk §2 capture-controller forwarding) |
+| 73 | The search-field state machine: contract §1J ported as a headless, action-driven model | NV, ALT | 11 | the DualField/AppController behaviors 1:1 (map §3, contract §1J): per-keystroke refilter with the completion remainder inserted and selected (AC:1725-1741: typing a title prefix selects the match and the field shows the full title with the typed part + selected remainder), Return edits the selected note or creates one titled with the field text (AC:2121-2171), typing in an empty body creates (AC:2054-2057), Escape clears field + selection, refilters, refocuses the field (AC:1428-1453), Up/Down forward to the list with the field's text kept selected (AC:1465-1481), Cmd-Up/Down first/last row (AC:1501-1508), Tab eaten when empty, re-completes on unmatched-with-candidate, else focuses the body (AC:1483-1500), Ctrl-U deletes to line start (AC:1538-1548), the deselect (Esc, Cmd-D XIB 507) restores the typed search, the field keeps typed text when the selection changes (delta §1 3.0.39) and drops an ending completed for another note, the snapback stack pushes on find routes (AI:177-179), and the search in effect is always the typed text, never the completed title, and deleting never completes again; a query that does not parse yet keeps the last rows but selects only a title the text still begins; launch restores the last search and last note, with or without a search, from config keys `last_query`/`last_note` [CP] (AC:2174-2190). The model is GTK-free and returns actions the shell applies (the Quire evaluator pattern), so the whole table tests headless; the empty query deselects and clears (invariant 2); typing while the list is focused forwards to the field (NTV:976-984, crosswalk §2 capture-controller forwarding) |
 
 ### Editor writes
 
@@ -197,7 +194,8 @@ conflicting file or deletion
 keeps the draft available to save as a copy. Watcher echoes retain
 undo history. A clean open buffer may reload external edits once
 input-method composition ends. The external editor receives the note
-file directly, and the normal watcher reads its changes.
+file directly, and the normal watcher reads its changes. The editor remembers
+the caret and scroll position for each note.
 
 Markdown shortcuts leave active input-method composition to GTK and
 work in empty notes. A save finishes any pending list renumbering
@@ -341,7 +339,11 @@ the first whose title begins with the text, by the selection rule of
 the search field (row 17), never one that only contains it.
 The path of a single note is the notes folder as given joined with the
 file, so a relative `--dir` gives a relative path. `search` and `list`
-give paths inside the notes folder.
+give paths inside the notes folder. `scheme find` requires a nonblank query.
+
+Bare `export` uses path order. A query or an explicit `--sort` or
+`--reverse` uses the same ordering rules as `search`. Export assigns
+filename collision suffixes in that order.
 
 - **Exit codes** (house exit-taxonomy style, pinned at Phase 8):
   **0** success, including an empty result when empty is a valid
@@ -359,11 +361,17 @@ give paths inside the notes folder.
   shapes are additive from their first release and pinned by snapshot
   tests. Trouble and usage paths stay one clean line on stderr; JSON
   rides success only. Warnings about files that could not be read go to
-  stderr in both forms, never among the results. The envelope writer is hand-rolled (no serde;
-  crosswalk §11).
+  stderr in both forms, never among the results. The envelope writer
+  is hand-rolled (crosswalk §11).
+  `search` and `list` return an integer `count` and a `matches` array
+  with string `title` and `path` fields in each row. `tags` returns an
+  integer `count` and a `tags` array with a string `tag` and an
+  integer `notes` count in each row. `export` returns integer counts
+  `written` and `skipped` and a string `out_dir`.
   `open`, `new`, and `append` return `path`; `cat` returns `body`;
   `render` returns `html`. `completions` returns `shell` and `script`.
-  `scheme find` and `scheme make` return `action` and `path`. Bare
+  `scheme find` and `scheme make` return `action` and `path`.
+  `scheme markdownify` directs the caller to the app and exits 1. Bare
   `config` returns the serialized `config`; keyed operations include
   `action` and `key`. A get returns `value` (null for an unset slot)
   and a set or unset returns the config file `path`.
@@ -372,14 +380,16 @@ give paths inside the notes folder.
   by a hand-rolled TOML subset in core (quoted-string key/values, one
   section header, `#` comments; no serde, no arrays, no nested
   tables; crosswalk §11's ~300-line subset standing in for upstream's
-  NSKeyedArchiver/NSUserDefaults plumbing). Keys: `notes_dir`
-  (default `~/Documents/Notes` [CP; upstream's default was an
-  app-support dir], `~` expands against `$HOME`), and the
-  `saved_searches` section carrying keys `"0"`-`"9"` (the nvUltra
-  hotkey slots, Phase 9, shared with the app). A missing config is
-  not an error: defaults apply. Unknown keys are a `config` verb
-  error, never silently dropped on write: the writer emits exactly
-  what was read.
+  NSKeyedArchiver/NSUserDefaults plumbing). The top-level keys
+  include `notes_dir` (default `~/Documents/Notes`), `last_query`,
+  and `last_note`. The app writes the last two for launch restore.
+  A leading `~` in the configured folder expands against `$HOME`
+  when it is set and nonempty. A missing config uses defaults.
+  On disk, the `[saved_searches]` section uses slots `"0"`–`"9"`.
+  The `config --get`, `--set`, and `--unset` commands accept
+  `notes_dir` and the dotted names `saved.0` through `saved.9`.
+  Other names are usage errors. Writes preserve the app's keys and
+  unrecognized top-level keys.
 
 Saves by the app and the CLI take an exclusive advisory lock on the
 directory for one save. Scans take a shared lock while collecting its

@@ -501,6 +501,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recursive_collections_normalize_and_validate_extensions() {
+        let options = CollectionOptions::recursive([" .MD ", "md", " TXT "], ".Md").unwrap();
+        assert_eq!(options.extensions(), ["md", "txt"]);
+        assert_eq!(options.default_extension(), "md");
+
+        for extension in ["", " . ", "md/txt", "*", "é"] {
+            assert_eq!(
+                CollectionOptions::recursive(["md", extension], "md").unwrap_err(),
+                "Extensions must contain letters or digits"
+            );
+        }
+        assert_eq!(
+            CollectionOptions::recursive([".md"], "txt").unwrap_err(),
+            "The default extension must be in the allowed list"
+        );
+        assert_eq!(
+            CollectionOptions::recursive(std::iter::empty::<&str>(), "md").unwrap_err(),
+            "The default extension must be in the allowed list"
+        );
+    }
+
+    #[test]
     fn store_reports_len_and_order() {
         let folder = tempfile("unit-store");
         for name in ["c.md", "a.md", "b.md"] {

@@ -275,9 +275,8 @@ plain in code/math/diagrams.
   from Opt-Cmd-C Copy URL (NoteObject.m:1117-1133).
 - **Rename does NOT rewrite wiki links**: `updateLinksToNote:fromOldName:`
   is an EMPTY STUB in both trees (NC:833-835, body is just a comment;
-  called from NoteObject.m:834). This corrects the one-line claim in
-  nv-source-map §4 ("+ link rewriting"): the hook exists, the
-  implementation does not. Old `[[Old Title]]` links keep working only
+  called from NoteObject.m:834). The call and stub are mapped in
+  nv-source-map §4. Old `[[Old Title]]` links keep working only
   as searches for the old title.
 
 **Case sensitivity**: matching case-insensitive by construction;

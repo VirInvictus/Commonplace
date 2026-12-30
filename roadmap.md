@@ -110,412 +110,78 @@ decision ledger.
 
 ## Phase 1: Engine: note store, read side
 
-Goal: load a notes folder into memory exactly the way nvALT reads one.
-The engine stays dependency-free and headless.
+Shipped in v0.2.0 (2026-11-17).
 
-Ports [NV]/[ALT]: the note record (`NoteObject`, map §1.1) and the
-directory scan (`NotationDirectoryManager`, map §1.1):
-
-- First-line-as-title derivation at load: skip leading whitespace,
-  break at `\n`/`\r`/`\t`/Unicode separators, 60-char cap with
-  break-at-last-space-within-final-10, empty title becomes
-  "Untitled Note" (map §4, `NSString_NV.m:265-328`).
-- Extension admission table: `md, txt, text, utf8, taskpaper` plain
-  text set with `md` default; dot-files and the upstream metadata
-  filenames (`Notes & Settings`, `Interim Note-Changes`) skipped
-  (map §4, `NotationPrefs.m:252-271`).
-- Encoding read path simplified for Linux [CP]: UTF-8 always, BOM
-  sniff on read, lossy-replace never silently (the xattr encoding
-  bookkeeping of `NoteObject.m:1554,1369-1381` has no Linux analog;
-  the divergence is recorded in spec §4/§5).
-- No line-ending normalization on read (map §4: upstream does none).
-
-Deliverables: `commonplace-core::store` with `load_folder`,
-`Note` (title, body, path, mtime), sorted stable view. Tests: golden
-fixture folders (titles, caps, weird filenames, dotfiles, empty notes,
-BOMs), all headless. Architecture notes (crosswalk §1-3): upstream's
-informal delegate protocols become typed callbacks with
-`Option<callback>` fields (the `respondsToSelector:` idiom), and the
-store's change events feed the Phase 11 event bus; foreign-class
-categories become free functions in per-class modules, except the two
-that are intrinsic model behavior (title extraction, body
-sanitization), which become inherent methods on `NoteTitle`/`NoteBody`.
-
-- [x] `store::load_folder` + `Note` + sorted stable view
-- [x] golden fixture-folder tests pass headless
-- [x] docs carried: spec divergence rows (§5 rows 54-56); the
-      patchnotes entry lands with the first tagged release, batched at
-      the end of the engine arc after Phase 3 (Brandon's call,
-      2026-11-17); nothing ships untagged
+- [x] Read-only store with UTF-8 and BOM handling, first-line titles, extension admission, and scan warnings (map §1, spec rows 1–3 and 54–56).
+- [x] Headless fixture tests for the store and its sorted view.
 
 ## Phase 2: Engine: query language
 
-Goal: one parser covering the three documented grammars of the line,
-superset-ordered from weakest to strongest.
+Shipped in v0.2.0 (2026-11-17).
 
-Ports: NV tokenization (implicit AND, colon/space separators, quoted
-phrases via re-tokenization, map §2 `NotationController.m:1358-1499`);
-nvALT tag words (`#tag` with prefix matching, delta §1; map §2
-`TagSearch.m`); nvUltra booleans: `AND`/`OR`/`NOT` with `&&`/`&`,
-`||`/`|`, `!` aliases and parentheses, `tag:X` full-name operator,
-quoted exact ordered phrases, case + diacritic folding (ultra §1
-search-syntax, verified against the manual snapshot
-`research/raw/nvultra-help-search-syntax.html`).
-
-DECISION (record in spec §5 rows): tag matching defaults to **nvALT
-prefix matching** with a full-name strictness flag [ULTRA-toggle];
-diacritics **fold** (nvUltra behavior, a documented divergence from
-NV's byte matching).
-
-Deliverables: `commonplace_core::query`: lexer, parser (precedence:
-parens > NOT > AND > OR), AST, golden tests over both upstream
-vocabularies and the nvUltra manual's examples (`#startrek AND (worf
-OR geordi) NOT picard`).
-
-- [x] lexer + parser + AST
-- [x] the two DECISION rows recorded in spec §5 before code lands
-      (rows 57-58, plus the grammar resolutions pinned as row 59)
-- [x] golden tests over both upstream vocabularies + manual examples
-- [x] docs carried: spec §5 rows (the patchnotes entry lands with the
-      engine-arc release, per the Phase 1 batching call)
+- [x] One lexer and parser for bare, quoted, excluded, tag, and scoped terms (delta §1, ultra §2, spec §5).
+- [x] Tag prefixes by default, optional whole-tag matching, and diacritic folding. Golden queries cover both upstream vocabularies.
 
 ## Phase 3: Engine: matcher, incremental filter, ordering
 
-Goal: reproduce the famous as-you-type feel headlessly, and prove it
-at 10k notes (brief §3 performance baseline).
+Shipped in v0.2.0 (2026-11-17).
 
-Ports [NV]: no inverted index by design: per-note lowercased caches
-plus prefix-resume incremental filtering (`NoteObject.m` string
-caches, `filterNotesFromUTF8String:` PHASE 1 prefix check and
-`useCachedPositions` resume, map §2); implicit AND per token; quoted
-phrase substring match; tag-word refilter rule (`NVQueryNewlyHasTagWord`).
-Ordering [NV]: stable sort, primary = column function
-(title/labels/dateModified/dateCreated), secondary = title
-alphabetical, reverse flag flips both (`sortAndRedisplayNotes`
-map §2, `NotationController.m:1588-1616`); no relevance score.
-Selection rule [NV]: first title-prefix match selected, "prefix
-parent" wins (map §2 PHASE 4, `NotationController.m:1460-1491`).
-
-Deliverables: `search` module with the incremental state machine
-typed in Rust (`FilterState` carries the previous query + candidate
-set), property tests (result set == naive re-filter at every step),
-a 10k-note benchmark with a latency gate recorded in the test.
-
-- [x] `search` module: incremental `FilterState` + stable sort + selection rule
-- [x] property tests (incremental == naive at every step; a 600-step
-      seeded random edit walk plus scripted sequences)
-- [x] 10k-note benchmark with a recorded latency gate (50 ms per
-      keystroke on `--release`, measured 12.9 ms cold / 65-90 µs warm)
-- [x] docs carried: spec rows (the patchnotes entry lands with the
-      engine-arc release, per the Phase 1 batching call)
+- [x] Incremental filtering, stable ordering, and title-prefix selection (map §2, models).
+- [x] Incremental and full results agree across a 600-step trace. The 10k-note benchmark checks the keystroke budget.
 
 ## Phase 4: Engine: write path
 
-Goal: creating, renaming, deleting notes with upstream's exact file
-rules and house atomicity.
+Shipped in v0.3.0 (2026-11-17).
 
-Ports [ALT]: filename derivation `uniqueFilenameForTitle:` (`:` →
-`-`, leading `.` → `_`, 255-byte cap, case-insensitive collision
-numbering `title.N.ext`, keep-existing-extension rule, map §4
-`NotationFileManager.m:412-456`); title→rename flow with
-revert-on-failure. **Correction from contract §3B:** upstream's
-wiki-link rewrite hook `updateLinksToNote:` is an EMPTY STUB in both
-trees (NC:833-835), so upstream never rewrites links on rename; old
-links survive only as searches for the old title. Commonplace
-rewriting links on rename is a recorded [CP] improvement (ledger row:
-yes, rewrite). Trash [CP]: the `trash` crate 5.4 (verified
-freedesktop-compliant, light default deps, crates §3) in the app
-crate beats hand-rolling; the engine exposes a delete-with-callback
-boundary so core stays dependency-free. Atomic writes [ALT]: temp +
-rename; upstream's `FSExchangeObjects` maps to std's `rename(2)`
-atomic replace (spec row 5's recorded divergence: the dependency-free
-core originally used rename for both. As of v0.6.3, creation uses
-atomic no-replace publication and retries occupied names. As of
-v0.6.4, rename publishes complete bytes without replacing a
-destination, then removes the checked source).
-External-change detection [ALT]: mtime+size reconciliation pass
-(inotify joins at Phase 10; the reconciliation algorithm lands here,
-`synchronizeNotesFromDirectory` semantics; crates §2: atomic saves
-arrive as Create+Rename pairs, so reconcile keys on path + re-stat,
-not on event kind). Write coalescing has a documented asymmetry to
-replicate exactly (crosswalk §10, NotationController.m:1086): a user
-edit invalidates the performSelector-queued save but NOT the
-timer-queued one; the Rust design keeps two independent debounce
-handles (edit-cancellable write coalescer + fixed fsync cadence) so
-saves coalesce exactly like nvALT's.
-
-DECISION: Syncthing conflict files (`*.sync-conflict-*`, brief §3)
-are admitted as ordinary notes at scan time [CP], never hidden; a
-note whose title collides after admission gets the collision suffix.
-
-Deliverables: `store::write`: create, rename, delete, atomic save,
-rescan-reconcile. Tests: collision tables, rename revert, atomicity
-under simulated crash (kill mid-write), conflict-file admission.
-
-- [x] create / rename (revert-on-failure) / delete-to-trash boundary
-- [x] link rewriting on rename (the [CP] improvement; upstream is a stub)
-- [x] atomic save + rescan-reconcile (path + re-stat keying)
-- [x] write coalescing: the two-handle cancellation matrix (edit cancels
-      the write coalescer, not the fsync cadence; crosswalk §10)
-- [x] the trash-crate decision confirmed in the ledger before code lands
-- [x] tests: collision tables, rename revert, crash-mid-write, conflict admission
-- [x] docs carried: spec rows (the patchnotes entry lands with the
-      v0.3.0 release, per the release-batching section)
+- [x] Create, rename, and save with collision handling and atomic writes. Delete uses an injected sink, and reconcile handles external edits (map §1, spec rows 58–62).
+- [x] Rename rewrites uniquely resolved links. The engine carries the two-timer coalescer for the Windows port.
 
 ## Phase 5: Engine: tags, metadata blocks, links
 
-Goal: the portable tag store and the link graph, with no xattrs.
+Shipped in v0.3.0 (2026-11-17).
 
-Ports [ULTRA]: MultiMarkdown metadata blocks (`Title:`/`Tags:`/free
-keys) parsed as the primary tag store; `[[wiki links]]` and
-`{{transclusion}}` recognized (ultra §1 tagging-and-metadata,
-advanced-features). Ports [ALT]: inline `#tag` recognition in body
-text (delta §1); tags participate in search via Phase 2's tag words.
-
-DECISION (the Linux tag store; brief §3 says never xattrs): metadata
-blocks are primary; inline `#tags` are recognized as tags too [CP
-superset]; a derived tag index (rebuildable) serves the sidebar. No
-Finder-tag parity: documented divergence (map §7 note 5).
-
-DECISION (the `Title:` interaction; formats §1): upstream evidence is
-one-sided: nvALT has zero `Title:` awareness (`Title: Foo` lists as
-"Title: Foo", verified in the clone) and nvUltra documents metadata
-tags but never states how `title:` interacts with the displayed name.
-Commonplace pins its own rule in spec before code: recommendation,
-**`Title:` metadata overrides the displayed title when present**,
-falling back to first-line, with the raw first line always available
-as the filename source [CP; supersedes neither tier]. The exact
-grammar this phase parses is pinned in formats §1 (first-block
-placement, blank-line termination, case-insensitive keys with spaces
-stripped, URL-precedence rule, `Keywords:`/`Base Href:` are folklore
-not standard keys, and the MMD-vs-YAML-frontmatter distinguishing
-rules).
-
-Deliverables: metadata-block parser (MMD block rules: first block,
-blank-line terminated), link extraction + rename rewriting hookup for
-Phase 4, derived backlink index [CP, brief §2 gap]. Tests: golden
-blocks, transclusion cycles rejected, backlink correctness under
-rename.
-
-- [x] metadata-block parser (grammar pinned from formats §1)
-- [x] the `Title:`-interaction DECISION recorded in spec before code lands
-- [x] link extraction + rename rewriting hookup
-- [x] derived backlink index
-- [x] tests: golden blocks, transclusion cycles, backlinks under rename
-- [x] docs carried: spec rows (incl. the Finder-tag divergence); the
-      patchnotes entry lands with the v0.3.0 release
+- [x] Portable inline tags and metadata blocks, with `Title:` display precedence (formats §1).
+- [x] Link extraction, rename rewriting, backlinks, and transclusion cycle coverage (contract §3).
 
 ## Phase 6: Engine: render boundary + renderer decision
 
-Goal: Markdown → HTML for preview/export behind an in-core trait, so
-the engine stays dependency-free while both frontends share one
-pipeline.
+Shipped in v0.4.0 (2026-11-20).
 
-Context from research: nvALT 3.x renders via Apex (vendored cmark-gfm
-"unified", map §5); nvUltra embeds MultiMarkdown 6/libMultiMarkdown
-(ultra §1, §5); upstream MMD is deprecated toward MMD 7 with no
-nvUltra migration statement (ultra §6). Commonplace does not need MMD
-metadata-through-renderer (Phase 5 parses metadata natively).
-
-DECISION (gate, options in order; crates §1):
-1. **comrak (recommended)**: hit 1.0.0 on 2026-11-17 (BSD-2, MSRV
-   1.89, published semver policy): full GFM plus footnotes, wikilinks
-   (both pipe orders), math dollars, and metadata blocks;
-   `Render.sourcepos` emits position attributes straight into the
-   HTML (blocks solid; lists/description-lists weak, the known limit
-   for scroll-sync); safe by default (raw HTML scrubbed; `unsafe` +
-   ammonia when the preview needs injection). Costs one sanctioned
-   dependency in the frontend wiring (not in core: core defines
-   `trait Renderer`, the app/CLI wire it).
-2. pulldown-cmark 0.13.6: active but leaner; only source mapping is
-   `(Event, Range)` via `into_offset_iter`.
-3. libMultiMarkdown FFI: no upstream-alive bindings crate exists
-   (crates §1); closest to nvUltra, MMD-specific syntax native; C
-   dependency, upstream deprecated.
-
-Transclusion (`{{...}}`) is expanded before render [CP] regardless of
-choice (upstream renderer does not own it either).
-
-Deliverables: `render::Renderer` trait + a test stub renderer in
-core; the comrak wiring lands in the frontend crates with its
-sanctioned dependency. Tests: trait contract, transclusion expansion,
-math/mermaid/wikilink detection flags (map §5
-`NVPreviewHTMLPreparingContent`).
-
-- [x] renderer DECISION answered in the ledger
-- [x] `render::Renderer` trait + test stub in core
-- [x] renderer wiring in the frontend crates (sanctioned dependency;
-      CLI crate now, app crate joins at Phase 15 per the ledger)
-- [x] transclusion expansion + detection-flag tests
-- [x] docs carried: spec rows 66-68 (the patchnotes entry lands with
-      the v0.4.0 release, per the release-batching section)
-
-Phase-open re-diff (2026-11-20): upstream moved `6a4c000..69754e5`
-(five commits, nvALT 3.0.41/42: list-formatting restore, note-flash
-fixes, bold-italic fix, MarkdownHighlight/NVAutoPair/SearchHighlight
-changes, and a save/scan no-op guard in NoteObject.m that preserves
-undo on self-inflicted rescans). None of it touches render or export;
-the window parks for the Phases 12-14 phase opens. Phase tip assumed:
-69754e5.
+- [x] Core render trait and transclusion expansion with preview detection flags (spec rows 66–68).
+- [x] Frontend wiring uses pinned comrak (crates §1). The phase tracked the upstream move from `6a4c000` to `69754e5`.
 
 ## Phase 7: Engine: export + import core
 
-Goal: file-in, file-out parity for the formats Commonplace keeps.
+Shipped in v0.4.0 (2026-11-20).
 
-Ports [NV]/[ALT]: multi-note export flow (map §1.5 ExporterManager),
-note → HTML via Phase 6, note → plain text. Cut with rationale [CP]:
-RTF/DOC/DOCX read+write (map §7 note 2: Cocoa attributed-string
-machinery with no Linux analog), Textile, Stickies import, .blor.
-
-Deliverables: `export` verbs in core (dir of notes → dir of exports;
-single note → HTML/text). Tests: round-trip idempotence
-(export → re-import == byte-stable for text), HTML well-formedness.
-
-- [x] export verbs (dir → dir; single note → HTML/text)
-- [x] round-trip idempotence + well-formedness tests
-- [x] the cut list recorded in spec §4
-- [x] docs carried: spec §4 + rows 69-70 (the patchnotes entry lands
-      with the v0.4.0 release, per the release-batching section)
+- [x] Plain-text and HTML export for a directory or one note, with round-trip and well-formedness tests (map §1.5, spec §4 and rows 69–70).
 
 ## Phase 8: CLI: verb surface + machine shapes
 
-Goal: the scriptable half, the house exit taxonomy, `--json` shapes.
+Shipped in v0.5.0 (2026-11-20).
 
-Surface (additive from 1.0, spec §6): `commonplace-cli search`,
-`list`, `open`, `new`, `append`, `export`, `tags`, `cat`, `render`,
-`config`; `--json` envelopes; exit codes 0 success/empty, 1 findings,
-2 usage (spec §6). Arg parsing: DECISION hand-rolled (current) vs
-clap; recommendation stays hand-rolled until verb count hurts.
-Config: `~/.config/commonplace/config.toml` (XDG, brief §3), default
-notes dir `~/Documents/Notes` [CP; upstream default was an
-app-support dir]. Parsing is a hand-written TOML subset in core, no
-serde: the engine stays dependency-free (crosswalk §11; the ~300-line
-subset writer-reader is the sanctioned replacement for upstream's
-NSKeyedArchiver/NSUserDefaults plumbing).
-
-Deliverables: verbs over the Phase 1-7 engine, `--json` golden
-shapes, README usage section. Tests: exit-code table, json schema
-snapshots.
-
-- [x] verb surface over the Phase 1-7 engine (twelve verbs: the ten
-      pinned plus the [CP] `completions` and `scheme` additions)
-- [x] `--json` envelopes + exit-code table tests (schema snapshots in
-      `tests/cli_golden.rs`, driven through the real parser)
-- [x] config file + default notes dir (hand-written TOML subset, no serde)
-- [x] README usage section (user-facing docs, not deferred)
-- [x] docs carried: spec §6 exits (pinned at this phase), patchnotes
-      entry lands with the v0.5.0 release
+- [x] Stdlib CLI parsing, the core note verbs, pinned JSON envelopes and exit codes, and a shared config reader (crosswalk §11, spec §6).
 
 ## Phase 9: CLI: saved searches, scheme half, completions
 
-Ports [ULTRA]: saved searches with hotkey slots ⌘1-⌘9/⌘0 (ultra §1)
-→ stored in config, invocable as `commonplace-cli search --saved N`
-and reused by the app's Phase 17 [CP shared store]. Shell completions
-[CP]. The URL-scheme verbs get their CLI entry points here
-(`find`/`make`/`markdownify` argument handling), sharing Phase 18's
-routes.
+Shipped in v0.5.0 (2026-11-20).
 
-- [x] saved-search store + `--saved N` (the config's
-      `saved_searches` slots; unset slots are usage errors, ledger)
-- [x] shell completions (`completions bash|zsh|fish`, hand-written
-      static scripts over the pinned surface)
-- [x] scheme-verb CLI entry points sharing Phase 18 routes (`scheme
-      find/make/markdownify`; find and make are functional, the
-      markdownify/html/tags arms defer to Phase 21's converter with
-      clean trouble lines)
-- [x] docs carried: patchnotes entry (lands with v0.5.0), README
-      machine surface (the CLI usage section)
-- [x] M1 fired (2026-11-20: the five surfaces re-read against the
-      shipped verbs; the exit-code table, config keys, and saved-slot
-      semantics verified against the tests; README usage section
-      smoke-run through the real binary)
+- [x] Numbered saved searches, shell completions, and CLI scheme actions (spec §6).
+- [x] M1 verified the five documentation surfaces against the engine and CLI.
 
 ## Phase 10: App: shell, list, watching
 
-Goal: the two-pane NV layout, styled, watching the folder.
+Shipped in v0.6.0 (2026-11-20).
 
-Ports [NV]/[ALT]: vertical layout (search field above the results
-list, editor right), row = title + body preview + label chips
-(`UnifiedCell` map §1.2); column sort picker (title/labels/modified/
-created, map §1.2 `NoteAttributeColumn`); empty state. GTK shape
-[CP]: **`GtkListView` + `SingleSelection` + `SignalListItemFactory`**
-(house §Q3: the only list shape any house repo ships at scale; no
-repo uses GtkColumnView; Atrium's title Stack, task_list.rs:338-367,
-is the proven in-row editing shape Phase 17 needs; Viaduct's
-400-char preview cap before Pango, timeline.rs:495-566, is the
-load-bearing row rule for large bodies). vir-gtk styling + Kanagawa
-from day one.
-
-File watching: DECISION hand-rolled inotify vs the `notify` crate
-(recommendation: `notify` 8.x in the app crate only, with
-`debouncer-full` merging rename pairs; core keeps the Phase 4
-reconcile pass as the fallback/truth. crates §2: the inotify backend
-pairs MOVED_FROM/MOVED_TO by cookie into RenameMode::Both, v8 keeps a
-single pending From so interleaved renames can mispair, and atomic
-saves arrive as Create+Rename, which is why Phase 4 reconciles on
-path + re-stat). Accessibility rides standard widgets (brief §3).
-
-Deliverables: window that opens a collection, lists notes live
-against external edits, sorts, keyboard-navigates the list.
-Tests: headless where possible; the watch behavior gets an
-integration test with a temp dir.
-
-- [x] window + two-pane vertical layout + sort picker + empty state
-- [x] list widget: GtkListView + GObject domain items (house §Q3)
-- [x] vir-gtk styling + Kanagawa from day one
-- [x] file watching (notify crate decision confirmed; reconcile stays the truth)
-- [x] watch integration test (temp dir + external edits)
-- [x] docs carried: spec rows 71-72 (the patchnotes entry lands with
-      the v0.6.0 release, per the release-batching section)
+- [x] GTK4 split window, sorted GtkListView, and Kanagawa styling through vir-gtk (house §Q3, spec rows 71–72).
+- [x] File watching with notify and full reconciliation, covered by a test with external edits (crates §2).
 
 ## Phase 11: App: the search-field state machine
 
-Goal: the defining UX, ported 1:1. This is the phase the project
-exists for.
+Shipped in v0.6.0 (2026-11-20).
 
-Ports [NV]/[ALT] (map §3, every bullet carries its citation):
-incremental filter per keystroke; completion-selected remainder
-inserted into the field (AppController.m:1725-1741); empty query
-deselects and clears; **Return with no selection creates the note
-titled with the field text** (`createNoteIfNecessary`
-AppController.m:2149-2171); typing in an empty body creates too
-(m:2054-2057); Escape clears field+selection, refilters, refocuses
-(m:1428-1453, Ctrl-[ alias); Up/Down forwarded to the list with the
-field's text kept selected (m:1465-1481); Cmd-Up/Down first/last;
-Tab semantics (m:1483-1500); the field keeps typed text on selection
-(3.0.39, delta §1); snapback stack push on navigation (m:1837-1838);
-launch restore of last search + last note + scroll
-(m:2174-2190); "Enter in list renames note" pref behavior (delta §1
-3.0.28).
-
-Deliverables: the field + list interaction contract, golden-tested
-as a state machine (headless model + thin GTK shell over it, the
-Quire evaluator pattern). Tests: the full AppController behavior
-table as unit tests on the model. The complete verified key/behavior
-table lives in contract §1J (Cmd-L, Return=create-or-edit, arrow
-forwarding with text-kept-selected, Cmd-Up/Down, Tab semantics,
-Ctrl-U, Esc-clear, Cmd-D, snapback) plus house latency patterns
-(house §Q4: Atrium's `GtkSearchEntry` search-delay or Viaduct's
-cancel-and-re-arm 150 ms timer for the expensive pass, Quire's
-tick-callback coalescing for same-frame feedback, Docket's
-completion-re-entry and deletion-diff field behaviors,
-timeline.rs INVALID_LIST_POSITION deselect).
-
-- [x] headless state-machine model (Quire evaluator pattern)
-- [x] the full AppController behavior table as unit tests (18 tests;
-      the snapback slot and the followed-links stack pinned to
-      DualField.m's actual split: slot = typed search, links = routes)
-- [x] thin GTK shell wiring over the model
-- [x] launch restore (last search + last note via the config's
-      `last_query`/`last_note` keys; scroll restore is Phase 12's
-      per-note memory)
-- [x] typing-in-a-focused-list forwards to the field (NTV:976-984;
-      crosswalk §2: keyDown forwarding, synthesized via the capture
-      controller, since GTK has no event-forwarding primitive)
-- [x] docs carried: spec row 73 (the patchnotes entry lands with the
-      v0.6.0 release); the create-on-empty-body behavior ships as the
-      model's `on_body_typed_empty` with its shell wiring held for
-      Phase 12, where the editor becomes editable under autosave
+- [x] Headless search-field model for title completion, navigation, find-and-create, and launch restore (contract §1J, spec row 73).
+- [x] GTK applies the model's actions and forwards typing from the list. Body typing to create shipped with the Phase 12 editor.
 
 ## Phase 12: App: editor pane
 
@@ -643,66 +309,32 @@ themes"; upstream's panes are in delta §4.
       preview.
 - [x] "Linked from" under the page, and M2 (below).
 
-## Phase 20: Hardening: sync-safety, perf, large notes (done, v0.12.0)
+## Phase 20: Hardening: sync-safety, perf, large notes
 
-Goal: make invariant 4 (Syncthing-safe) and invariant 7 (10k notes,
-instant) provable rather than intended.
+Shipped in v0.12.0 (2026-12-28).
 
-Deliverables: inotify + full-reconcile convergence tests (editor and
-CLI and external writer interleaved); conflict-file lifecycle test;
-no-lock/no-sidecar audit of the notes tree (brief §3, Zettlr's
-`.ztr-directory` as the named counterexample); the 300KB contracts
-end-to-end (highlighting off, renumber off, fence-close skip, word
-count blank, preview sliced, delay 0.6s) asserted in one integration
-suite; 10k-note benchmark gates (filter keystroke budget, cold load
-budget) in CI; fractional-scale + Wayland smoke pass (brief §3).
+- [x] Convergence and conflict-file tests interleave editor, CLI, and external writes without sidecar files (spec §3).
+- [x] Large-note behavior covered end to end, 10k-note CI gates, and a native Wayland smoke pass at 1x and 2x. The fractional-scale check is in Phase 24.
 
-- [x] convergence tests (editor + CLI + external writer interleaved)
-- [x] conflict-file lifecycle test
-- [x] no-lock/no-sidecar audit of the notes tree
-- [x] 300KB contracts end-to-end in one integration suite
-- [x] 10k-note perf gates wired into CI
-- [x] Wayland smoke pass, native at 1x and 2x (headless weston)
-- [ ] fractional scale, on a real 1.25x or 1.5x screen (moved to the
-      v1.0.0 sign-off: weston only takes whole scales)
-- [x] docs carried: spec invariant evidence, patchnotes entry
+## Phase 21: Importers
 
-## Phase 21: Importers (done, v0.12.0)
+Shipped in v0.12.0 (2026-12-28).
 
-- [x] Simplenote export archives, one way, by the honor-list in formats
-      §2. There is no live sync (spec §4).
-- [x] Files dropped or chosen, HTML as Markdown, and formatted paste as
-      Markdown. The upstream shell-outs (crosswalk §10) are replaced by
-      `dom_smoothie` and `htmd`, chosen in the ledger.
-- [x] Safari extension cut (spec §4): the URL scheme covers automation.
+- [x] One-way Simplenote archive import (formats §2), file import and drops, and HTML-to-Markdown import and paste (crosswalk §10).
+- [x] The URL scheme covers browser automation (spec §4).
 
-## Phase 22: Encryption (gate answered: deferred)
+## Phase 22: Encryption
 
-Upstream context [NV]: transparent library encryption was an NV
-pillar (brief sources: notational.net's "Transparent Database
-Encryption"); nvALT kept per-library encryption; files-first changes
-the shape entirely [CP]. Options: (a) per-collection encrypted
-container (closest to NV, breaks plain-file invariant 1: rejected
-unless files-first is amended), (b) per-note age encryption with
-libsecret-held keys (interop-friendly, breaks grep-ability of the
-tree; crates §4: age 0.12.1 + keyring 4.2 with the dbus/zbus
-secret-service stores; gpgme rejected, last release 2022), (c) defer
-with an explicit spec note (recommendation: c for 1.0; revisit
-post-1.0 with real usage). The gate must be answered even if the
-answer is "defer".
+Gate recorded in v0.13.0 (2026-12-28).
 
-- [x] the gate answered in the ledger (deferred past 1.0)
-- [x] if greenlit: implementation + tests (not greenlit)
-- [x] docs carried: spec §4 outcome
+- [x] Encryption deferred past 1.0. One age-encrypted file per note with keys in the desktop keyring is the candidate if the decision reopens (crates §4, spec §4).
 
-## Phase 23: Packaging + release infrastructure (done, v0.13.0)
+## Phase 23: Packaging + release infrastructure
 
-The contract is spec §8.
+Shipped in v0.13.0 (2026-12-28).
 
-- [x] Logo, desktop file, metainfo, icons, and one install script behind
-      the README, the release archive, and the Flatpak.
-- [x] `release.yml` checks a tag again and publishes its Release with
-      the archive attached.
+- [x] Desktop file, metainfo, icons, and one install script for the archive and Flatpak (spec §8).
+- [x] The tag workflow runs the checks and publishes the GitHub Release with the install archive.
 
 ## Phase 24: Parity audit + 1.0
 
@@ -783,6 +415,7 @@ last three batches into five and added the design pass that leads them.
 | v0.14.3 | - | Preview, import, theme, and export hardening (#29, #31, #32, #40, #43, #49) (shipped 2026-12-29) |
 | v0.14.4 | - | Trash recovery, collection settings, tag editing, and keyboard fixes (#30, #35, #39, #41, #44) (shipped 2026-12-29) |
 | v0.14.5 | - | Input-method handling, empty-note formatting, and list saves (#34) (shipped 2026-12-29) |
+| v0.14.6 | - | CLI option and diagnostic fixes, config and rename coverage, and documentation (#24, #36, #45, #46, #47, #48) (shipped 2026-12-29) |
 | v1.0.0 | 24 | the parity audit and the contract-is-the-promise release; **M3** |
 
 Two flow facts already settled by the engine arc: tags and GitHub
@@ -801,21 +434,21 @@ cut, verbatim tag messages).
 | Sync scope: files-first, no cloud; Simplenote importer only | 21 | decided 2026-11-17 with Brandon (spec §4) |
 | Tag matching: nvALT prefix default, strict flag | 2 | decided (roadmap) |
 | Diacritic folding: on | 2 | decided (roadmap) |
-| Trash: `trash` crate in the app crate, engine keeps a delete boundary | 4 | decided (2026-11-17, confirmed per crates §3: crate 5.4 verified freedesktop-compliant; lands with the app crate at Phase 10+, the engine's delete takes the injected sink now) |
+| Trash: `trash` crate in the app crate, engine keeps a delete boundary | 4 | The engine uses an injected sink. The app shipped freedesktop Trash in v0.10.0 and added the Flatpak portal path in v0.14.4 (crates §3). |
 | Link rewriting on rename | 4, 5 | Shipped in v0.3.0. v0.6.4 (2026-12-27) limits rewrites to links with a unique old and new target. Ambiguous transclusions stay literal. (#9) |
 | `Title:` metadata overrides displayed title, first line is filename source | 5 | decided (2026-11-17, confirmed in spec row 53; the fallback is the row-3 rule, which for a metadata-titled note yields nvALT's literal `Title: Foo`, pinned as the compatibility fixture per formats §1.7) |
-| Renderer: comrak behind core trait (1.0.0 on 2026-11-17) | 6 | decided (2026-11-20, crates §1: pinned `=1.0.0`, MSRV 1.89 inside stable CI; alternatives recorded: pulldown-cmark 0.13.6, libMultiMarkdown FFI). Wikilinks un-parsed by the renderer so needs-wiki detection fires (Apex parity); math dollars on. Wiring lands in the CLI crate now (export consumes it); the app crate joined in Phase 15 with raw HTML scrubbed |
+| Renderer: comrak behind core trait (1.0.0 on 2026-11-17) | 6 | decided (2026-11-20, crates §1: pinned `=1.0.0`, MSRV 1.89 inside stable CI; alternatives recorded: pulldown-cmark 0.13.6, libMultiMarkdown FFI). Wikilinks un-parsed by the renderer so needs-wiki detection fires (Apex parity); math dollars on. The CLI renderer shipped with export in v0.4.0. The app added preview in Phase 15 with raw HTML scrubbed. |
 | List widget: GtkListView + SingleSelection, MultiSelection since v0.10.0 (house §Q3; no ColumnView anywhere in house) | 10 | decided (roadmap, house evidence) |
 | File watching: notify 8.x + debouncer-full in app crate, reconcile keys on path + re-stat | 10 | decided (2026-11-20, crates §2: notify 8.2.2, not the 9.0 rc; debouncer-full 0.7 merges Create+Rename atomic saves; v8's single pending From can mispair interleaved renames and the Phase 4 reconcile absorbs that, reconcile stays the truth) |
 | vir-gtk dependency shape: git dep on main, Cargo.lock pins the revision | 10 | decided (2026-11-20: vir-gtk is unpublished, its README pins this consumption model itself: "consumers track main while their Cargo.lock pins the exact revision"; upgrades are explicit cargo update -p vir-gtk events) |
 | Autosave: on, debounced 350 ms | 12 | Shipped in v0.7.0. Save against the editor snapshot and keep a draft when the file changes externally. |
 | Highlighting: sourceview engine + Quire-style guarded passes, cap enforced before pass | 13 | Replaced in v0.9.0 by our own scanner and tags, because the page needs hanging marks and headings the language engine cannot express. The cap stays. |
 | Paragraph-move: bind Ctrl-Cmd (ALT) AND Ctrl-Opt (ULTRA alias); headings: nvUltra's ungated Opt-Cmd-]/[ | 14 | decided (contract §4C) |
-| Keyboard translation: mac ⌘→Ctrl, ⌥→Alt, ⌃⌘X→Ctrl+Alt+X; collision pass (preview → Ctrl+Alt+P; paragraph-move convergence; line-shift unbound) | 14 | Shipped for editor commands in v0.7.0. Preview binding reserved for Phase 15. |
+| Keyboard translation: mac ⌘→Ctrl, ⌥→Alt, ⌃⌘X→Ctrl+Alt+X; collision pass (preview → Ctrl+Alt+P; paragraph-move convergence; line-shift unbound) | 14 | Shipped for editor commands in v0.7.0. Ctrl+Alt+P opens the preview since v0.8.0. |
 | Text-index units: `char`s in-engine (caps and slices in chars, not bytes or UTF-16 units); bytes only at disk/comrak boundaries | 1 | decided (Phase 1 confirms: the title cap and its space window count chars, `note::NoteTitle`) |
-| Event bus: the 13-name nvALT notification inventory becomes the typed Event enum (2 dead names dropped) | 11 | decided (crosswalk §4) |
+| Window event handling | 11 | The window applies `field::Action` for search, receives `shelf::Ask` from the picker, and handles `watch::FolderMoved` from the watcher (crosswalk §4). |
 | Concurrent local writes: advisory directory locking for CLI append, atomic no-replace publication for create | 4, 8 | decided in v0.6.3 (#4), widened in v0.12.0: every save takes the lock for its directory and verifies what it swapped out, and appends retry. The folder stays free of lockfiles. |
-| Write coalescing: two independent handles; user edits cancel the write coalescer but never the fsync cadence | 4 | decided (crosswalk §10, upstream comment cited) |
+| Write coalescing for the Windows port | 4 | Keep `WriteCoalescer` and `CoalesceFire` for the Windows port's 2.7 s debounce and 15 s cadence (crosswalk §10). Linux uses the 350 ms policy in Phase 12. The CLI writes synchronously. |
 | Undo contracts: undo dirties the file; group nesting during undo; per-note stacks with stored closures | 12 | decided (crosswalk §9, upstream behavior) |
 | Modifier-hold popovers | 12 | Dropped in v0.7.0. Word count has a visible display and a keyboard toggle. |
 | GlobalPrefs fan-out: typed setting-key subscriptions with excludingSender echo suppression | 19 | replaced in v0.11.0: one typed `Prefs` value is compared with the last one and the window redresses once, so there is no echo to suppress |
@@ -835,7 +468,7 @@ cut, verbatim tag messages).
 | Global activation hotkey: XDG GlobalShortcuts portal vs drop | 19 | decided 2026-12-27 with Brandon: dropped; the desktop binds a key to the launcher and the running window comes forward |
 | Faux bold/italic (NSStrokeWidth/NSObliqueness): synthesized Pango tag vs drop to CSS class | 13 | decided in v0.9.0: neither; the bundled face has real bold and italic |
 | Page typeface | 16A | decided 2026-12-27 with Brandon: Source Serif 4 (SIL OFL), bundled, for the page, the preview, and note titles |
-| Editor cursor: per-widget gdk::Cursor swap (upstream monkey-patches the process-wide I-beam) | 19 | decided (crosswalk §12) |
+| Editor caret | 19 | The app theme sets the editor's CSS `caret-color` through the palette in `assets/app.css`. |
 | CLI exit taxonomy reading: 0 success incl. empty reports; 1 trouble (runtime failures + failed resolutions where a target was required); 2 usage. Data rows are not findings (the house "findings" leg is for verdict verbs; the pinned surface has none, so `list` on a full folder exits 0) | 8 | decided (2026-11-20, spec §6) |
 | `--sort` sets ascending intent (the upstream reversed default applies only to the unnamed column); `--reverse` flips either | 8 | decided (2026-11-20) |
 | Unset saved-search slot: usage error, not the empty query (empty would print every note; nvUltra's empty hotkey slot does nothing) | 9 | decided (2026-11-20) |

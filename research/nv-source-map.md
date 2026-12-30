@@ -351,8 +351,10 @@ Controller methods in AppController.m unless noted:
   note's basename and resolved with numeric suffixes `title.N.ext`
   (m:447-449, loop m:434-453). Title→filename flow: `setTitleString:`
   m:752-792 → `setFilenameFromTitle` m:806 → rename on disk m:817 with
-  revert-on-failure (m:820-823) + link rewriting
-  (`updateLinksToNote:fromOldName:` m:834).
+  revert-on-failure (m:820-823). The call to
+  `updateLinksToNote:fromOldName:` (m:834) reaches an empty stub in
+  `NotationController.m:833-835` in both trees. See
+  `research/interaction-contract.md` for the rename behavior.
 - **Extensions per format** (NotationPrefs.m:252-271): PlainText =
   `md, txt, text, utf8, taskpaper` (default `md`, force-inserted at
   index 0 by `ensureMarkdownPathExtension` m:273-302, the 3.0.1

@@ -893,3 +893,169 @@ fn a_filtered_export_matches_the_full_one() {
         .collect();
     assert_eq!(texts(&some), texts(&kept));
 }
+
+#[test]
+fn export_sort_flags_resolve_title_collisions_in_requested_order() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let sandbox = Sandbox::new("export-order");
+    let first = "Same\nfirst needle\n";
+    let second = "Same\nsecond needle\n";
+    sandbox.write_note("a.md", first);
+    sandbox.write_note("b.md", second);
+    for (name, seconds) in [("a.md", 2), ("b.md", 1)] {
+        fs::File::open(sandbox.notes.join(name))
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+    }
+    for (opts, expected) in [
+        (&[][..], [first, second]),
+        (&["--sort", "modified"], [second, first]),
+        (&["--reverse"], [second, first]),
+        (&["--sort", "modified", "--reverse"], [first, second]),
+        (&["needle", "--sort", "modified"], [second, first]),
+        (
+            &["needle", "--sort", "modified", "--reverse"],
+            [first, second],
+        ),
+    ] {
+        let out = sandbox.scratch("export-out");
+        let mut argv = vec!["export", "--out", out.to_str().unwrap()];
+        argv.extend_from_slice(opts);
+        let (exit, _, stderr) = sandbox.run(&argv);
+        assert_eq!((exit, stderr), (Exit::Ok, Vec::new()), "{argv:?}");
+        assert_eq!(
+            fs::read_to_string(out.join("Same.md")).unwrap(),
+            expected[0]
+        );
+        assert_eq!(
+            fs::read_to_string(out.join("Same.1.md")).unwrap(),
+            expected[1]
+        );
+        fs::remove_dir_all(out).unwrap();
+    }
+}
+
+#[test]
+fn single_note_warnings_stay_on_stderr_in_both_output_modes() {
+    let sandbox = seeded("unread-single");
+    fs::write(sandbox.notes.join("bad.txt"), b"\xff\xfe").unwrap();
+    for argv in [
+        &["open", "alpha"][..],
+        &["new", "Created"],
+        &["append", "alpha", "--text", "more"],
+        &["cat", "alpha"],
+        &["render", "alpha"],
+        &["scheme", "find", "alpha"],
+        &["scheme", "make", "--title", "Routed"],
+    ] {
+        for json in [false, true] {
+            let mut cmd = sandbox.command();
+            cmd.args(argv);
+            if json {
+                cmd.arg("--json");
+            }
+            let output = cmd.output().unwrap();
+            assert_eq!(output.status.code(), Some(0), "{argv:?}: {output:?}");
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            assert!(!stdout.contains("bad.txt"), "{argv:?}: {stdout}");
+            assert_eq!(stdout.starts_with('{'), json, "{argv:?}: {stdout}");
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(stderr.lines().count(), 1, "{argv:?}: {stderr}");
+            assert!(
+                stderr.starts_with("warning: ") && stderr.contains("bad.txt"),
+                "{argv:?}: {stderr}"
+            );
+        }
+    }
+}
+
+#[test]
+fn usage_diagnostics_and_export_io_diagnostic() {
+    let sandbox = seeded("diagnostics");
+    let occupied = sandbox.notes.join("Alpha.md");
+    let out_error = fs::create_dir_all(&occupied).unwrap_err();
+    let out_diagnostic = format!(
+        "export failed: cannot create output directory {}: {out_error}",
+        occupied.display()
+    );
+    for (argv, code, diagnostic) in [
+        (
+            &["new", "A", "--body", "x", "--stdin"][..],
+            2,
+            "--stdin excludes --body/--text",
+        ),
+        (
+            &["append", "A", "--text", "x", "--stdin"],
+            2,
+            "--stdin excludes --body/--text",
+        ),
+        (
+            &["search", "--saved", "1", "extra"],
+            2,
+            "search: --saved excludes a typed query",
+        ),
+        (&["scheme", "make"], 2, "scheme make: --title is required"),
+        (&["scheme", "find"], 2, "scheme find: a query is required"),
+        (
+            &["scheme", "find", "  "],
+            2,
+            "scheme find: a query is required",
+        ),
+        (
+            &["export", "--format", "invalid"],
+            2,
+            "--format must be text or html, not `invalid`",
+        ),
+        (
+            &["export", "--out", occupied.to_str().unwrap()],
+            1,
+            out_diagnostic.as_str(),
+        ),
+        (
+            &["config", "--set", "saved.1", ""],
+            2,
+            "config: saved search queries cannot be empty (use --unset)",
+        ),
+        (
+            &["config", "--set", "saved.1", "one\ntwo"],
+            2,
+            "config: saved search queries cannot contain newlines",
+        ),
+    ] {
+        let output = sandbox.command().args(argv).output().unwrap();
+        assert_eq!(output.status.code(), Some(code), "{argv:?}");
+        assert!(output.stdout.is_empty(), "{argv:?}");
+        assert_eq!(
+            String::from_utf8(output.stderr).unwrap(),
+            format!("{diagnostic}\n"),
+            "{argv:?}"
+        );
+    }
+}
+
+#[test]
+fn version_flags_work_without_reading_config() {
+    let sandbox = Sandbox::new("version-flags");
+    fs::write(&sandbox.config, "invalid config\n").unwrap();
+    for flag in ["--version", "-V"] {
+        let output = sandbox.command().arg(flag).output().unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        assert!(output.stderr.is_empty());
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            format!("commonplace-cli {}\n", commonplace_core::VERSION)
+        );
+    }
+}
+
+#[test]
+fn a_configured_tilde_uses_the_injected_home() {
+    let mut sandbox = seeded("configured-home");
+    sandbox.env.home = sandbox.notes.clone();
+    fs::write(&sandbox.config, "notes_dir = \"~\"\n").unwrap();
+    let (exit, stdout, stderr) = sandbox.run(&["cat", "alpha"]);
+    assert_eq!((exit, stderr), (Exit::Ok, Vec::new()));
+    assert_eq!(stdout, "Alpha\n\nalpha body\n");
+}

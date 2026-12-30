@@ -48,6 +48,7 @@ jobs:
             gh \
             pkgconf-pkg-config \
             glib2-devel \
+            fontconfig-devel \
             gtk4-devel \
             gtksourceview5-devel \
             webkitgtk6.0-devel \

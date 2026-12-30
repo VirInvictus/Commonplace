@@ -20,4 +20,4 @@ commonplace-core = { path = "../commonplace-core" }
 # to its 1.0 release per crates §1's risk note; bumps are deliberate,
 # never incidental.
 comrak = "=1.0.0"
-# stdlib arg parsing for now; a parser choice is a CLI-phase decision.
+# Argument parsing uses the standard library (spec §6).
