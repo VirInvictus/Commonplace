@@ -2,10 +2,7 @@
 
 # Commonplace
 
-**Search-becomes-creation notes for Linux.** A Rust port of the
-Notational Velocity line: one field finds your notes, and when nothing
-matches, it becomes the new note. Plain text files in a folder. No
-database required. No cloud.
+**Search-becomes-creation notes for Linux.** Commonplace is a local-first, native GTK4 note-taking app inspired by Notational Velocity, nvALT and nvUltra. Find or create notes from one field, edit and preview Markdown, organize through tags and collections, and follow wiki links between ordinary files. A companion CLI supports search, capture, export and link analysis for scripts and other applications. Your notes stay in your own folder.
 
 This is an ode to the bloggers: to the ones who kept commonplace books
 before weblogs had a name, and to the ones who turned them into feeds.
